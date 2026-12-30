@@ -1,0 +1,310 @@
+// Canais de TV: lê as listas M3U públicas do iptv-org no navegador e toca os canais com hls.js.
+const BASE = "https://iptv-org.github.io/iptv/";
+const HLS_SRC = "vendor/hls-1.7.5.min.js";
+const PAGE = 60;            // canais desenhados por vez
+const FAIL_TTL = 12 * 36e5; // por quanto tempo um canal que falhou fica marcado
+const START_TIMEOUT = 20000;
+
+const COUNTRIES = "br pt ao mz cv ar uy py cl bo pe co ec ve mx us ca uk ie es fr it de at ch be nl lu dk se no fi is pl cz sk hu ro bg gr tr ua ru rs hr si ba al mk me ee lv lt by md ge am az il ps lb sy jo iq ir sa ae qa kw bh om ye eg ma dz tn ly za ng ke gh sn ci cm cd et tz ug rw in pk bd lk np af kz uz cn hk tw jp kr th vn my sg id ph kh mm mn au nz cu do pr jm ht cr pa gt hn sv ni".split(" ");
+const CATS = {animation:"Animação",auto:"Automóveis",business:"Negócios",classic:"Clássicos",comedy:"Comédia",cooking:"Culinária",culture:"Cultura",documentary:"Documentários",education:"Educação",entertainment:"Entretenimento",family:"Família",general:"Geral",interactive:"Interativo",kids:"Infantil",legislative:"Legislativo",lifestyle:"Estilo de vida",movies:"Filmes",music:"Música",news:"Notícias",outdoor:"Ar livre",public:"Público",relax:"Relax",religious:"Religiosos",science:"Ciência",series:"Séries",shop:"Compras",sports:"Esportes",travel:"Viagem",weather:"Tempo",undefined:"Outros"};
+
+// ---------- leitura da lista ----------
+export function parseM3U(text){
+  const out = [], seen = new Set();
+  let cur = null;
+  for (const raw of text.split(/\r?\n/)){
+    const line = raw.trim();
+    if (!line) continue;
+    if (line.startsWith("#EXTINF")){
+      const attrs = {};
+      // o nome vem depois da primeira vírgula que está fora das aspas
+      let q = false, cut = -1;
+      for (let i = 0; i < line.length; i++){
+        if (line[i] === '"') q = !q;
+        else if (line[i] === "," && !q){ cut = i; break; }
+      }
+      const head = cut < 0 ? line : line.slice(0, cut);
+      for (const m of head.matchAll(/([\w-]+)="([^"]*)"/g)) attrs[m[1].toLowerCase()] = m[2];
+      cur = {attrs, title: cut < 0 ? "" : line.slice(cut + 1).trim(), headers: !!(attrs["http-referrer"] || attrs["http-user-agent"])};
+    } else if (line.startsWith("#EXTVLCOPT")){
+      if (cur && /http-(referrer|user-agent)=/i.test(line)) cur.headers = true;
+    } else if (!line.startsWith("#")){
+      if (cur && /^https?:\/\//i.test(line) && !seen.has(line)){
+        seen.add(line);
+        out.push(toChannel(cur, line));
+      }
+      cur = null;
+    }
+  }
+  return out;
+}
+function toChannel({attrs, title, headers}, url){
+  const tags = [...title.matchAll(/\[([^\]]+)\]/g)].map(m => m[1].toLowerCase());
+  const quality = (title.match(/\((\d{3,4}[pi])\)/) || [])[1] || "";
+  const name = title.replace(/\s*\[[^\]]*\]/g, "").replace(/\s*\(\d{3,4}[pi]\)/, "").trim() || attrs["tvg-id"] || "Canal sem nome";
+  const cats = (attrs["group-title"] || "Undefined").split(";").map(s => s.trim().toLowerCase()).filter(Boolean);
+  return {
+    url, name, quality, cats, headers,
+    logo: /^https?:\/\//i.test(attrs["tvg-logo"] || "") ? attrs["tvg-logo"].replace(/^http:/i, "https:") : "",
+    geo: tags.includes("geo-blocked"), partial: tags.includes("not 24/7"),
+    insecure: /^http:/i.test(url)
+  };
+}
+const norm = s => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+const catName = c => CATS[c] || c.charAt(0).toUpperCase() + c.slice(1);
+
+// ---------- estado ----------
+const store = {
+  get(k, d){ try { const v = localStorage.getItem("canais:" + k); return v ? JSON.parse(v) : d; } catch(e){ return d; } },
+  set(k, v){ try { localStorage.setItem("canais:" + k, JSON.stringify(v)); } catch(e){} }
+};
+const S = {
+  list: store.get("list", "br"), channels: [], shown: [], drawn: 0, cat: "", q: "", hideBad: store.get("hideBad", true),
+  favs: store.get("favs", []), fails: store.get("fails", {}), cur: null, loadId: 0, playId: 0
+};
+const $ = id => document.getElementById(id);
+function el(tag, props = {}, ...kids){
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)){
+    if (k in n && k !== "role") n[k] = v; else n.setAttribute(k, v);
+  }
+  n.append(...kids);
+  return n;
+}
+const isFav = c => S.favs.some(f => f.url === c.url);
+const failed = c => Date.now() - (S.fails[c.url] || 0) < FAIL_TTL;
+// http dentro de página https é bloqueado pelo navegador; cabeçalhos especiais também não dá para enviar
+const appOnly = c => c.headers || (c.insecure && location.protocol === "https:");
+
+// ---------- lista ----------
+const listUrl = k => k === "favs" ? "" : BASE + (k === "all" ? "index.m3u" : k === "por" ? "languages/por.m3u" : k === "sports" ? "categories/sports.m3u" : `countries/${k}.m3u`);
+
+function fillSelect(){
+  const dn = new Intl.DisplayNames("pt-BR", {type: "region"});
+  const opt = (v, t) => el("option", {value: v, textContent: t});
+  const main = el("optgroup", {label: "Listas"}, opt("favs", "★ Meus favoritos"), opt("br", "Brasil"), opt("por", "Em português"), opt("sports", "Esportes (mundo todo)"), opt("all", "Todos os canais"));
+  const rest = COUNTRIES.filter(c => c !== "br").map(c => [c, dn.of(c === "uk" ? "GB" : c.toUpperCase())]).sort((a, b) => a[1].localeCompare(b[1], "pt-BR"));
+  $("list").append(main, el("optgroup", {label: "Países"}, ...rest.map(([c, n]) => opt(c, n))));
+  $("list").value = S.list;
+  if (!$("list").value){ S.list = "br"; $("list").value = "br"; }
+}
+
+async function fetchList(url){
+  const cache = "caches" in window ? await caches.open("tabelando-canais").catch(() => null) : null;
+  try {
+    const r = await fetch(url, {signal: AbortSignal.timeout(30000)});
+    if (r.status === 404) return {text: ""};
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    if (cache) await cache.put(url, r.clone()).catch(() => {});
+    return {text: await r.text()};
+  } catch(err){
+    const old = cache && await cache.match(url);
+    if (old) return {text: await old.text(), stale: true};
+    throw err;
+  }
+}
+
+async function loadList(k){
+  const id = ++S.loadId;
+  S.list = k; store.set("list", k);
+  S.cat = ""; S.channels = [];
+  $("cats").replaceChildren(); $("grid").replaceChildren(); $("more").hidden = true;
+  if (k === "favs"){ S.channels = S.favs.slice(); return ready(); }
+  status("Carregando canais…");
+  try {
+    const {text, stale} = await fetchList(listUrl(k));
+    if (id !== S.loadId) return;
+    S.channels = parseM3U(text);
+    ready(stale);
+  } catch(err){
+    if (id !== S.loadId) return;
+    $("count").textContent = "";
+    status("Não deu para carregar a lista. Confira a internet e tente de novo.", {label: "Tentar de novo", run: () => loadList(k)});
+  }
+}
+function ready(stale){ drawCats(); apply(); if (stale) $("count").textContent += " · lista salva, sem conexão"; }
+
+function status(msg, action){
+  const box = $("status");
+  box.hidden = !msg;
+  box.replaceChildren(el("p", {textContent: msg || ""}));
+  if (action) box.append(el("button", {className: "btn", type: "button", textContent: action.label, onclick: action.run}));
+}
+
+function drawCats(){
+  const n = {};
+  for (const c of S.channels) for (const g of c.cats) n[g] = (n[g] || 0) + 1;
+  const keys = Object.keys(n).sort((a, b) => (a === "undefined") - (b === "undefined") || n[b] - n[a]);
+  const chip = (k, label, count) => el("button", {className: "chip", type: "button", "aria-pressed": String(S.cat === k), onclick: e => {
+    S.cat = k;
+    for (const b of $("cats").children) b.setAttribute("aria-pressed", String(b === e.currentTarget));
+    apply();
+  }}, label, el("span", {className: "n", textContent: count}));
+  $("cats").replaceChildren(...(keys.length ? [chip("", "Todas", S.channels.length), ...keys.map(k => chip(k, catName(k), n[k]))] : []));
+}
+
+function apply(){
+  const words = norm(S.q).split(/\s+/).filter(Boolean);
+  const match = S.channels.filter(c => (!S.cat || c.cats.includes(S.cat)) && (!words.length || words.every(w => norm(c.name).includes(w))));
+  S.shown = S.hideBad && S.list !== "favs" ? match.filter(c => !appOnly(c) && !failed(c)) : match;
+  const hidden = match.length - S.shown.length;
+  $("grid").replaceChildren(); S.drawn = 0;
+  $("count").textContent = `${S.shown.length} ${S.shown.length === 1 ? "canal" : "canais"}` + (hidden ? ` · ${hidden} ${hidden === 1 ? "oculto" : "ocultos"}` : "");
+  if (S.shown.length) status("");
+  else if (S.list === "favs" && !S.favs.length) status("Nenhum favorito ainda. Toque na estrela de um canal para guardá-lo aqui.");
+  else if (!S.channels.length) status("Esta lista não tem canais no momento. Escolha outra.");
+  else if (hidden) status("Os canais encontrados não abrem no navegador.", {label: "Mostrar mesmo assim", run: () => $("hide").click()});
+  else status("Nenhum canal encontrado com esse filtro.");
+  drawMore();
+}
+
+function drawMore(){
+  const next = S.shown.slice(S.drawn, S.drawn + PAGE);
+  $("grid").append(...next.map(card));
+  S.drawn += next.length;
+  $("more").hidden = S.drawn >= S.shown.length;
+}
+
+function logo(c){
+  const box = el("span", {className: "ch-logo", "aria-hidden": "true"});
+  const initials = () => box.textContent = (c.name.match(/[\p{L}\p{N}]+/gu) || ["TV"]).slice(0, 2).map(w => w[0]).join("").toUpperCase();
+  if (c.logo) box.append(el("img", {alt: "", loading: "lazy", decoding: "async", referrerPolicy: "no-referrer", onerror: initials, src: c.logo})); else initials();
+  return box;
+}
+function badges(c){
+  const b = [];
+  if (c.quality) b.push(["", c.quality]);
+  if (appOnly(c)) b.push(["warn", "Só em app", "O navegador não consegue abrir este endereço; funciona em apps como o VLC"]);
+  else if (failed(c)) b.push(["warn", "Falhou há pouco"]);
+  if (c.geo) b.push(["", "Restrito por país"]);
+  if (c.partial) b.push(["", "Não é 24h"]);
+  return b.map(([k, t, title = ""]) => el("span", {className: "bdg " + k, textContent: t, title}));
+}
+function star(c){
+  const paint = b => { const on = isFav(c); b.setAttribute("aria-pressed", String(on)); b.textContent = on ? "★" : "☆"; };
+  const b = el("button", {className: "star", type: "button", "aria-label": "Favoritar " + c.name, onclick: () => {
+    S.favs = isFav(c) ? S.favs.filter(f => f.url !== c.url) : [...S.favs, c];
+    store.set("favs", S.favs);
+    if (S.list === "favs"){ S.channels = S.favs.slice(); if (S.cat && !S.channels.some(x => x.cats.includes(S.cat))) S.cat = ""; drawCats(); apply(); }
+    document.querySelectorAll(".star").forEach(x => x.repaint());
+  }});
+  b.repaint = () => paint(b); paint(b);
+  return b;
+}
+function card(c){
+  const open = el("button", {className: "ch-open", type: "button", onclick: () => play(c)},
+    logo(c), el("span", {className: "ch-txt"}, el("b", {textContent: c.name}), el("small", {textContent: c.cats.map(catName).join(" · ")}), el("span", {className: "bdgs"}, ...badges(c))));
+  const li = el("li", {className: "ch"}, open, star(c));
+  li.channel = c;
+  li.classList.toggle("on", S.cur?.url === c.url);
+  return li;
+}
+const markCurrent = () => document.querySelectorAll(".ch").forEach(n => n.classList.toggle("on", n.channel.url === S.cur?.url));
+
+// ---------- player ----------
+let hls = null, timer = 0, hlsReady = null;
+const video = $("video");
+const loadHls = () => hlsReady ||= new Promise((ok, no) => {
+  document.head.append(el("script", {src: HLS_SRC, onload: () => ok(window.Hls), onerror: () => { hlsReady = null; no(new Error("hls")); }}));
+});
+
+function stop(){
+  S.playId++;
+  clearTimeout(timer);
+  if (hls){ hls.destroy(); hls = null; }
+  video.onplaying = video.onerror = video.onloadeddata = null;
+  video.pause(); video.removeAttribute("src"); video.load();
+}
+function close(){
+  stop(); S.cur = null; $("player").hidden = true; markCurrent();
+  document.title = "Canais de TV · Tabelando";
+}
+function overlay(msg, kind = ""){
+  $("ov").hidden = !msg; $("ov").className = "ov " + kind;
+  $("ov-msg").textContent = msg || "";
+  $("retry").hidden = kind !== "err";
+}
+
+async function play(c){
+  stop();
+  const id = S.playId;
+  S.cur = c;
+  $("player").hidden = false;
+  $("p-name").textContent = c.name;
+  $("p-meta").replaceChildren(...badges(c));
+  $("p-star").replaceChildren(star(c));
+  document.title = c.name + " · Tabelando";
+  markCurrent();
+  $("player").scrollIntoView({behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start"});
+  if (appOnly(c)) return overlay("Este canal não abre no navegador. Copie o link e abra em um app como o VLC.", "err");
+  overlay("Abrindo o canal…");
+
+  const alive = () => id === S.playId;
+  const fail = () => {
+    if (!alive()) return;
+    stop();
+    const now = Date.now();
+    S.fails = Object.fromEntries(Object.entries(S.fails).filter(([, t]) => now - t < FAIL_TTL));
+    S.fails[c.url] = now; store.set("fails", S.fails);
+    overlay(c.geo ? "O canal não abriu. Ele é restrito a alguns países." : "O canal não abriu. Pode estar fora do ar ou não permitir navegadores.", "err");
+  };
+  const armTimeout = () => { clearTimeout(timer); timer = setTimeout(fail, START_TIMEOUT); };
+  const start = () => video.play().catch(e => {
+    // o navegador pode exigir um toque antes de tocar com som
+    if (alive() && e.name === "NotAllowedError"){ clearTimeout(timer); overlay(""); }
+  });
+  video.onplaying = () => {
+    clearTimeout(timer); overlay("");
+    if (S.fails[c.url]){ delete S.fails[c.url]; store.set("fails", S.fails); }
+  };
+  armTimeout();
+  const native = () => { video.onerror = fail; video.src = c.url; armTimeout(); start(); };
+  const canNative = !!video.canPlayType("application/vnd.apple.mpegurl");
+  if (!/\.(m3u8?|php)(\?|$)/i.test(c.url) && /\.(mp4|webm|mp3|aac|ogg)(\?|$)/i.test(c.url)) return native();
+
+  let Hls = null;
+  try { Hls = await loadHls(); } catch(e){}
+  if (!alive()) return;
+  if (!Hls || !Hls.isSupported()) return canNative ? native() : fail();
+  hls = new Hls({capLevelToPlayerSize: true, liveDurationInfinity: true});
+  let recovered = false;
+  hls.on(Hls.Events.MANIFEST_PARSED, start);
+  hls.on(Hls.Events.ERROR, (_, d) => {
+    if (!d.fatal || !alive()) return;
+    if (d.type === Hls.ErrorTypes.MEDIA_ERROR && !recovered){ recovered = true; armTimeout(); hls.recoverMediaError(); start(); return; }
+    // o leitor nativo (Safari) não depende de CORS, então vale uma segunda chance
+    hls.destroy(); hls = null;
+    if (canNative) native(); else fail();
+  });
+  hls.loadSource(c.url);
+  hls.attachMedia(video);
+}
+
+function step(d){
+  if (!S.shown.length) return;
+  const i = S.shown.findIndex(c => c.url === S.cur?.url);
+  play(S.shown[i < 0 ? 0 : (i + d + S.shown.length) % S.shown.length]);
+}
+async function copy(){
+  const b = $("copy");
+  let ok = true;
+  try { await navigator.clipboard.writeText(S.cur.url); } catch(e){ ok = false; }
+  if (!ok){ prompt("Copie o link do canal:", S.cur.url); return; }
+  b.textContent = "Link copiado"; setTimeout(() => b.textContent = "Copiar link", 1800);
+}
+
+// ---------- início ----------
+fillSelect();
+$("hide").checked = S.hideBad;
+$("list").onchange = e => { S.q = $("q").value = ""; loadList(e.target.value); };
+let qt = 0;
+$("q").oninput = e => { clearTimeout(qt); qt = setTimeout(() => { S.q = e.target.value; apply(); }, 150); };
+$("hide").onchange = e => { S.hideBad = e.target.checked; store.set("hideBad", S.hideBad); apply(); };
+$("more").onclick = drawMore;
+new IntersectionObserver(es => { if (es[0].isIntersecting && !$("more").hidden) drawMore(); }, {rootMargin: "600px"}).observe($("more"));
+$("prev").onclick = () => step(-1);
+$("next").onclick = () => step(1);
+$("retry").onclick = () => play(S.cur);
+$("copy").onclick = copy;
+$("close").onclick = close;
+loadList(S.list);

@@ -62,7 +62,8 @@ header.top{position:sticky;top:env(safe-area-inset-top,0px);z-index:8;background
 .brand h1 span{background:linear-gradient(90deg,var(--cyan),var(--violet));-webkit-background-clip:text;background-clip:text;color:transparent}
 .brand small{display:block;font-family:var(--f-mono);font-size:10px;letter-spacing:.18em;color:var(--dim);margin-top:3px}
 .views{display:flex;gap:2px;padding:3px;border:1px solid var(--line);border-radius:10px;background:rgba(255,255,255,.02)}
-.views button{font-family:var(--f-display);font-weight:600;font-size:13px;text-transform:uppercase;letter-spacing:.1em;padding:6px 14px;border-radius:7px;color:var(--muted);transition:.25s}
+.views a{text-decoration:none;text-align:center;white-space:nowrap}
+.views button,.views a{font-family:var(--f-display);font-weight:600;font-size:13px;text-transform:uppercase;letter-spacing:.1em;padding:6px 14px;border-radius:7px;color:var(--muted);transition:.25s}
 .views button[aria-pressed="true"]{color:#04121A;background:linear-gradient(90deg,var(--cyan),#7FD8FF);box-shadow:0 0 18px rgba(60,225,255,.35)}
 .hud{margin-left:auto;display:flex;align-items:center;gap:12px}
 .clock{font-family:var(--f-mono);font-size:13px;color:var(--ink);padding:6px 10px;border:1px solid var(--line);border-radius:8px;background:rgba(255,255,255,.02)}
@@ -334,7 +335,7 @@ table.stb td.pos::before{content:"";position:absolute;left:0;top:6px;bottom:6px;
 
 @media (max-width:640px){
   .views{order:3;width:100%}
-  .views button{flex:1}
+  .views button,.views a{flex:1}
   .hud{gap:8px}
   .clock{display:none}
   .sync .lbl{display:none}
@@ -402,7 +403,7 @@ table.sct{min-width:480px}table.sct th:nth-child(3){text-align:left}
 .sq span{font-size:12px;font-weight:600;line-height:1.2}.sq em{font-style:normal;font-family:var(--f-mono);font-size:9.5px;color:var(--dim)}
 .agr{grid-template-columns:66px minmax(0,1fr) 54px 30px}
 @media (max-width:760px){.tp-grid{grid-template-columns:minmax(0,1fr)}.podium{gap:8px}.pod{padding:14px 6px 10px}.pod b{font-size:12.5px}.tp-head h2{font-size:22px}.tm-m .lg,.tm-m em{display:none}.fav-btn{margin-left:0}.round{flex-basis:220px}.teampage{padding:12px 10px}.tp-in{padding:16px}}
-@media (max-width:640px){.views{overflow-x:auto;scrollbar-width:none}.views button{flex:none;padding:6px 10px;font-size:12px}.bell span,#install span{display:none}}
+@media (max-width:640px){.views{overflow-x:auto;scrollbar-width:none}.views button,.views a{flex:none;padding:6px 10px;font-size:12px}.bell span,#install span{display:none}}
 .livebar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:14px 0 0;padding:10px 14px;border-radius:12px;background:linear-gradient(90deg,rgba(255,72,103,.14),rgba(255,72,103,.02));border:1px solid rgba(255,72,103,.35);font-size:13px;color:var(--muted)}
 .livebar b{font-family:var(--f-display);letter-spacing:.12em;color:var(--live);font-size:12px}
 .livebar .pulse{width:8px;height:8px;border-radius:50%;background:var(--live);box-shadow:0 0 0 0 rgba(255,72,103,.6);animation:lp 1.6s infinite}
@@ -474,7 +475,8 @@ table.bolt{min-width:0}
 .bol-pk{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}.pk{font-size:12px;padding:3px 8px;border-radius:7px;background:rgba(255,255,255,.04);border:1px solid var(--line)}
 .pk.p3{border-color:rgba(52,211,153,.6);background:rgba(52,211,153,.12)}.pk.p1{border-color:rgba(96,165,250,.5)}.pk.p0{opacity:.6}
 @media (max-width:760px){.bol-grid,.bol-2{grid-template-columns:minmax(0,1fr)}.bol-m{grid-template-columns:52px minmax(0,1fr) 18px 40px 8px 40px 18px minmax(0,1fr);font-size:12px}.bol-m input.sc{width:40px}}
-@media (max-width:1480px) and (min-width:641px){.views button{padding:6px 9px;font-size:12px;letter-spacing:.06em}.hud{gap:8px}.clock{display:none}}
+@media (max-width:1480px) and (min-width:641px){.views button,.views a{padding:6px 9px;font-size:12px;letter-spacing:.06em}.hud{gap:8px}.clock{display:none}}
+@media (min-width:1240px){.brand{flex:none}.brand small{white-space:nowrap}.bar{flex-wrap:nowrap;gap:10px}.hud{min-width:0}.sync{min-width:0}.sync>span:last-child{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.bell,#install{flex:none}.views{flex:none}.views button,.views a{padding:6px 8px;font-size:12px;letter-spacing:.04em}.clock{display:none}}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
 </head>
@@ -510,6 +512,7 @@ table.bolt{min-width:0}
         <button id="v-ag" aria-pressed="false" data-view="agenda">Agenda</button>
         <button id="v-sim" aria-pressed="false" data-view="sim">Simulador</button>
         <button id="v-bol" aria-pressed="false" data-view="bolao">Bolão</button>
+        <a href="canais.html">Canais</a>
       </nav>
       <div class="hud">
         <div class="clock" aria-label="Hora de Brasília"><b>BRT</b> <span id="clock" class="mono">--:--:--</span></div>
