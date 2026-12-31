@@ -1,11 +1,19 @@
 // Canais de TV: lê listas M3U públicas no navegador e toca os canais com hls.js.
 const BASE = "https://iptv-org.github.io/iptv/";
-// segunda lista: canais brasileiros testados todo dia pelo autor; completa a do iptv-org
-const EXTRA = "https://raw.githubusercontent.com/SamuelSantos-R/cattv-playlist/main/playlist/br.m3u";
+// listas brasileiras testadas todo dia pelos autores; completam a do iptv-org
+const EXTRAS = [
+  "https://raw.githubusercontent.com/SamuelSantos-R/cattv-playlist/main/playlist/br.m3u",
+  "https://raw.githubusercontent.com/josemtocco/iptv-br-updater/main/playlists/canais_br_estaveis.m3u"
+];
+// arquivos de origem do iptv-org: têm vários endereços por canal, enquanto a lista publicada só traz um
+const STREAMS = "https://raw.githubusercontent.com/iptv-org/iptv/master/streams/";
+// canais de esporte gratuitos que respondem e aceitam navegador; aparecem primeiro, nesta ordem
+const TOP_SPORTS = ["ge Fast", "FIFA+ Portuguese", "Real Madrid TV English HD", "FIFA+ Hispanic America", "beIN SPORTS XTRA en Espanol", "World of Freesports", "FUEL TV", "RACER International", "FloRacing", "FloHockey", "Swerve Combat", "MMA-TV.com", "Swerve Sports", "Unbeaten", "World Poker Tour UK", "Lacrosse TV", "HBCU-GO Sports", "Game+", "Nautical Channel", "Horse TV", "Red Bull TV BR", "TyC Sports", "CBS Sports Golazo Network"];
 const HLS_SRC = "vendor/hls-1.7.5.min.js";
 const PAGE = 60;            // canais desenhados por vez
 const FAIL_TTL = 2 * 36e5;  // por quanto tempo um canal que falhou fica marcado
-const START_TIMEOUT = 20000;
+const START_TIMEOUT = 15000;
+const MAX_ALTS = 5;
 
 const COUNTRIES = "br pt ao mz cv ar uy py cl bo pe co ec ve mx us ca uk ie es fr it de at ch be nl lu dk se no fi is pl cz sk hu ro bg gr tr ua ru rs hr si ba al mk me ee lv lt by md ge am az il ps lb sy jo iq ir sa ae qa kw bh om ye eg ma dz tn ly za ng ke gh sn ci cm cd et tz ug rw in pk bd lk np af kz uz cn hk tw jp kr th vn my sg id ph kh mm mn au nz cu do pr jm ht cr pa gt hn sv ni".split(" ");
 const CATS = {animation:"Animação",auto:"Automóveis",business:"Negócios",classic:"Clássicos",comedy:"Comédia",cooking:"Culinária",culture:"Cultura",documentary:"Documentários",education:"Educação",entertainment:"Entretenimento",family:"Família",general:"Geral",interactive:"Interativo",kids:"Infantil",legislative:"Legislativo",lifestyle:"Estilo de vida",movies:"Filmes",music:"Música",news:"Notícias",outdoor:"Ar livre",public:"Público",relax:"Relax",religious:"Religiosos",science:"Ciência",series:"Séries",shop:"Compras",sports:"Esportes",travel:"Viagem",weather:"Tempo",undefined:"Outros"};
@@ -58,24 +66,33 @@ const plutoId = c => (c.url.match(/^https:\/\/jmp2\.uk\/plu-([0-9a-f]+)/i) || []
 const CAT_KEY = {...Object.fromEntries(Object.entries(CATS).map(([k, v]) => [norm(v), k])), aventura: "outdoor", religioso: "religious", clima: "weather"};
 
 // Junta a lista extra: endereço igual marca como testado, canal igual ganha um endereço testado, o resto entra como canal novo.
-// Canal brasileiro que a lista testou e deixou de fora é marcado como fora do ar.
-export function mergeLists(base, extra){
+// Canal brasileiro que nenhuma lista achou no ar é marcado como fora do ar (só se todas carregaram).
+export function mergeLists(base, extra, complete = true, spare = []){
   const keys = c => [c.id && "id:" + c.id, "nm:" + norm(c.name).replace(/[^\p{L}\p{N}]/gu, "")].filter(Boolean);
   const out = base.map(c => ({...c})), byUrl = new Map(), byKey = new Map();
   const index = c => { byUrl.set(c.url, c); for (const k of keys(c)) if (!byKey.has(k)) byKey.set(k, []); for (const k of keys(c)) byKey.get(k).push(c); };
   out.forEach(index);
   for (const x of extra){
     const same = byUrl.get(x.url);
-    if (same){ same.tested = true; continue; }
+    if (same){ if (same.url === x.url) same.tested = true; continue; }
     const twins = keys(x).map(k => byKey.get(k)).find(Boolean);
-    if (twins) (twins[0].alts ||= []).push({url: x.url, headers: x.headers, insecure: x.insecure});
-    else {
+    if (twins){
+      (twins[0].alts ||= []).push({url: x.url, headers: x.headers, insecure: x.insecure});
+      byUrl.set(x.url, twins[0]);
+    } else {
       const c = {...x, tested: true, cats: x.cats.map(g => CAT_KEY[norm(g)] || g)};
       out.push(c); index(c);
     }
   }
-  for (const c of out) c.down = extra.length > 0 && c.id.endsWith(".br") && !c.tested && !c.alts && !plutoId(c);
-  const rank = c => isTested(c) ? 0 : 1;
+  for (const x of spare){
+    if (byUrl.has(x.url)) continue;
+    const twin = keys(x).map(k => byKey.get(k)).find(Boolean)?.[0];
+    if (!twin || (twin.alts || []).length >= MAX_ALTS) continue;
+    (twin.alts ||= []).push({url: x.url, headers: x.headers, insecure: x.insecure, untested: true});
+    byUrl.set(x.url, twin);
+  }
+  for (const c of out) c.down = complete && extra.length > 0 && c.id.endsWith(".br") && !c.tested && !(c.alts || []).some(s => !s.untested) && !plutoId(c);
+  const rank = c => { const i = TOP_SPORTS.indexOf(c.name); return i >= 0 ? i - TOP_SPORTS.length : isTested(c) ? 0 : 1; };
   return out.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name, "pt-BR"));
 }
 const catName = c => CATS[c] || c.charAt(0).toUpperCase() + c.slice(1);
@@ -86,7 +103,7 @@ const store = {
   set(k, v){ try { localStorage.setItem("canais:" + k, JSON.stringify(v)); } catch(e){} }
 };
 const S = {
-  list: store.get("list", "br"), channels: [], shown: [], drawn: 0, cat: "", q: "", hideBad: store.get("hideBad", true),
+  list: store.get("list", "sports"), channels: [], shown: [], drawn: 0, cat: "", q: "", hideBad: store.get("hideBad", true),
   favs: store.get("favs", []), fails: store.get("fails", {}), cur: null, loadId: 0, playId: 0
 };
 const $ = id => document.getElementById(id);
@@ -102,9 +119,13 @@ const isFav = c => S.favs.some(f => f.url === c.url);
 const failed = c => Date.now() - (S.fails[c.url] || 0) < FAIL_TTL;
 // http dentro de página https é bloqueado pelo navegador; cabeçalhos especiais também não dá para enviar
 const blocked = s => s.headers || (s.insecure && location.protocol === "https:");
-const isTested = c => !blocked(c) && c.tested || (c.alts || []).some(s => !blocked(s));
-const bestUrl = c => (c.tested || !c.alts ? c : c.alts[0]).url;
-const sources = c => (c.tested ? [c, ...(c.alts || [])] : [...(c.alts || []), c]).filter(s => !blocked(s));
+const isTested = c => !blocked(c) && c.tested || (c.alts || []).some(s => !s.untested && !blocked(s));
+const ordered = c => {
+  const a = c.alts || [], ok = a.filter(s => !s.untested), rest = a.filter(s => s.untested);
+  return c.tested ? [c, ...ok, ...rest] : [...ok, c, ...rest];
+};
+const bestUrl = c => ordered(c)[0].url;
+const sources = c => ordered(c).filter(s => !blocked(s));
 const appOnly = c => !sources(c).length;
 const NATIVE = !!document.createElement("video").canPlayType("application/vnd.apple.mpegurl");
 const PLUTO_HERE = NATIVE && "WebKitPlaybackTargetAvailabilityEvent" in window;
@@ -115,7 +136,7 @@ const listUrl = k => k === "favs" ? "" : BASE + (k === "all" ? "index.m3u" : k =
 function fillSelect(){
   const dn = new Intl.DisplayNames("pt-BR", {type: "region"});
   const opt = (v, t) => el("option", {value: v, textContent: t});
-  const main = el("optgroup", {label: "Listas"}, opt("favs", "★ Meus favoritos"), opt("br", "Brasil"), opt("por", "Em português"), opt("sports", "Esportes (mundo todo)"), opt("all", "Todos os canais"));
+  const main = el("optgroup", {label: "Listas"}, opt("sports", "Esportes"), opt("favs", "★ Meus favoritos"), opt("br", "Brasil"), opt("por", "Em português"), opt("all", "Todos os canais"));
   const rest = COUNTRIES.filter(c => c !== "br").map(c => [c, dn.of(c === "uk" ? "GB" : c.toUpperCase())]).sort((a, b) => a[1].localeCompare(b[1], "pt-BR"));
   $("list").append(main, el("optgroup", {label: "Países"}, ...rest.map(([c, n]) => opt(c, n))));
   $("list").value = S.list;
@@ -145,13 +166,24 @@ async function loadList(k){
   if (k === "favs"){ S.channels = S.favs.slice(); return ready(); }
   status("Carregando canais…");
   try {
-    const [{text, stale}, extra] = await Promise.all([
+    const country = COUNTRIES.includes(k);
+    const quiet = u => fetchList(u).catch(() => ({text: ""}));
+    const [{text, stale}, spare, ...more] = await Promise.all([
       fetchList(listUrl(k)),
-      k === "br" || k === "por" ? fetchList(EXTRA).catch(() => null) : null // sem ela a lista principal continua valendo
+      country || k === "por" || k === "sports" ? quiet(STREAMS + (country ? k : "br") + ".m3u") : {text: ""},
+      // sem as extras a lista principal continua valendo
+      ...(["br", "por", "sports"].includes(k) ? EXTRAS.map(quiet) : [])
     ]);
     if (id !== S.loadId) return;
     S.channels = parseM3U(text);
-    if (extra) S.channels = mergeLists(S.channels, parseM3U(extra.text));
+    const spares = parseM3U(spare.text);
+    if (more.length){
+      const lists = more.map(m => parseM3U(m.text)), extra = lists.flat();
+      for (const x of extra) if (TOP_SPORTS.includes(x.name)) x.cats = ["sports"];
+      // na lista de esportes só entram os canais de esporte das extras (ou os que ela já tem)
+      const ids = new Set(S.channels.map(c => c.id).filter(Boolean));
+      S.channels = mergeLists(S.channels, k === "sports" ? extra.filter(x => ids.has(x.id) || x.cats.some(g => CAT_KEY[norm(g)] === "sports" || g === "sports")) : extra, lists.every(l => l.length), spares);
+    } else if (spares.length) S.channels = mergeLists(S.channels, [], false, spares);
     ready(stale);
   } catch(err){
     if (id !== S.loadId) return;
@@ -265,7 +297,7 @@ function overlay(msg, kind = ""){
   $("retry").hidden = kind !== "err";
   const pid = kind === "err" && S.cur && plutoId(S.cur);
   $("pluto").hidden = !pid;
-  if (pid) $("pluto").href = "https://pluto.tv/br/live-tv/" + pid;
+  if (pid) $("pluto").href = "https://pluto.tv/" + ((S.cur.id || "").endsWith(".br") ? "br/" : "") + "live-tv/" + pid;
 }
 
 async function play(c){
@@ -280,7 +312,7 @@ async function play(c){
   markCurrent();
   $("player").scrollIntoView({behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start"});
   if (appOnly(c)) return overlay("Este canal não abre no navegador. Copie o link e abra em um app como o VLC.", "err");
-  if (plutoId(c) && !PLUTO_HERE && !c.alts) return overlay("A Pluto TV só permite assistir a este canal no site dela.", "err");
+  if (plutoId(c) && !PLUTO_HERE && sources(c).every(plutoId)) return overlay("A Pluto TV só permite assistir a este canal no site dela.", "err");
   overlay("Abrindo o canal…");
 
   const alive = () => id === S.playId;
