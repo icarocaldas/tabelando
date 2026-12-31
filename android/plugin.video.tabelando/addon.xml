@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<addon id="plugin.video.tabelando" name="Tabelando" version="1.0.0" provider-name="Tabelando">
+  <requires>
+    <import addon="xbmc.python" version="3.0.0"/>
+  </requires>
+  <extension point="xbmc.python.pluginsource" library="main.py">
+    <provides>video audio</provides>
+  </extension>
+  <extension point="xbmc.addon.metadata">
+    <summary lang="pt_BR">Canais abertos, filmes grátis e suas listas M3U</summary>
+    <summary lang="en_GB">Free channels, public domain films and your own M3U lists</summary>
+    <description lang="pt_BR">Canais públicos do iptv-org, filmes em domínio público ou de licença livre do Internet Archive e listas M3U importadas por você, por link, arquivo ou ZIP.</description>
+    <license>GPL-2.0-or-later</license>
+    <platform>all</platform>
+    <website>https://tabelando.netlify.app/canais.html</website>
+    <assets>
+      <icon>resources/icon.png</icon>
+      <fanart>resources/fanart.jpg</fanart>
+    </assets>
+  </extension>
+</addon>
