@@ -1,8 +1,10 @@
-// Canais de TV: lê as listas M3U públicas do iptv-org no navegador e toca os canais com hls.js.
+// Canais de TV: lê listas M3U públicas no navegador e toca os canais com hls.js.
 const BASE = "https://iptv-org.github.io/iptv/";
+// segunda lista: canais brasileiros testados todo dia pelo autor; completa a do iptv-org
+const EXTRA = "https://raw.githubusercontent.com/SamuelSantos-R/cattv-playlist/main/playlist/br.m3u";
 const HLS_SRC = "vendor/hls-1.7.5.min.js";
 const PAGE = 60;            // canais desenhados por vez
-const FAIL_TTL = 12 * 36e5; // por quanto tempo um canal que falhou fica marcado
+const FAIL_TTL = 2 * 36e5;  // por quanto tempo um canal que falhou fica marcado
 const START_TIMEOUT = 20000;
 
 const COUNTRIES = "br pt ao mz cv ar uy py cl bo pe co ec ve mx us ca uk ie es fr it de at ch be nl lu dk se no fi is pl cz sk hu ro bg gr tr ua ru rs hr si ba al mk me ee lv lt by md ge am az il ps lb sy jo iq ir sa ae qa kw bh om ye eg ma dz tn ly za ng ke gh sn ci cm cd et tz ug rw in pk bd lk np af kz uz cn hk tw jp kr th vn my sg id ph kh mm mn au nz cu do pr jm ht cr pa gt hn sv ni".split(" ");
@@ -40,17 +42,42 @@ export function parseM3U(text){
 }
 function toChannel({attrs, title, headers}, url){
   const tags = [...title.matchAll(/\[([^\]]+)\]/g)].map(m => m[1].toLowerCase());
-  const quality = (title.match(/\((\d{3,4}[pi])\)/) || [])[1] || "";
+  const quality = (title.match(/\((\d{3,4}[pi])\)/) || [])[1] || attrs["tvg-quality"] || "";
   const name = title.replace(/\s*\[[^\]]*\]/g, "").replace(/\s*\(\d{3,4}[pi]\)/, "").trim() || attrs["tvg-id"] || "Canal sem nome";
   const cats = (attrs["group-title"] || "Undefined").split(";").map(s => s.trim().toLowerCase()).filter(Boolean);
   return {
-    url, name, quality, cats, headers,
+    url, name, quality, cats, headers, id: (attrs["tvg-id"] || "").split("@")[0],
     logo: /^https?:\/\//i.test(attrs["tvg-logo"] || "") ? attrs["tvg-logo"].replace(/^http:/i, "https:") : "",
     geo: tags.includes("geo-blocked"), partial: tags.includes("not 24/7"),
     insecure: /^http:/i.test(url)
   };
 }
 const norm = s => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+// A Pluto TV só libera o hls.js no site dela, e o leitor nativo do Chrome recusa o vídeo; resta o do Safari.
+const plutoId = c => (c.url.match(/^https:\/\/jmp2\.uk\/plu-([0-9a-f]+)/i) || [])[1];
+const CAT_KEY = {...Object.fromEntries(Object.entries(CATS).map(([k, v]) => [norm(v), k])), aventura: "outdoor", religioso: "religious", clima: "weather"};
+
+// Junta a lista extra: endereço igual marca como testado, canal igual ganha um endereço testado, o resto entra como canal novo.
+// Canal brasileiro que a lista testou e deixou de fora é marcado como fora do ar.
+export function mergeLists(base, extra){
+  const keys = c => [c.id && "id:" + c.id, "nm:" + norm(c.name).replace(/[^\p{L}\p{N}]/gu, "")].filter(Boolean);
+  const out = base.map(c => ({...c})), byUrl = new Map(), byKey = new Map();
+  const index = c => { byUrl.set(c.url, c); for (const k of keys(c)) if (!byKey.has(k)) byKey.set(k, []); for (const k of keys(c)) byKey.get(k).push(c); };
+  out.forEach(index);
+  for (const x of extra){
+    const same = byUrl.get(x.url);
+    if (same){ same.tested = true; continue; }
+    const twins = keys(x).map(k => byKey.get(k)).find(Boolean);
+    if (twins) (twins[0].alts ||= []).push({url: x.url, headers: x.headers, insecure: x.insecure});
+    else {
+      const c = {...x, tested: true, cats: x.cats.map(g => CAT_KEY[norm(g)] || g)};
+      out.push(c); index(c);
+    }
+  }
+  for (const c of out) c.down = extra.length > 0 && c.id.endsWith(".br") && !c.tested && !c.alts && !plutoId(c);
+  const rank = c => isTested(c) ? 0 : 1;
+  return out.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name, "pt-BR"));
+}
 const catName = c => CATS[c] || c.charAt(0).toUpperCase() + c.slice(1);
 
 // ---------- estado ----------
@@ -74,7 +101,13 @@ function el(tag, props = {}, ...kids){
 const isFav = c => S.favs.some(f => f.url === c.url);
 const failed = c => Date.now() - (S.fails[c.url] || 0) < FAIL_TTL;
 // http dentro de página https é bloqueado pelo navegador; cabeçalhos especiais também não dá para enviar
-const appOnly = c => c.headers || (c.insecure && location.protocol === "https:");
+const blocked = s => s.headers || (s.insecure && location.protocol === "https:");
+const isTested = c => !blocked(c) && c.tested || (c.alts || []).some(s => !blocked(s));
+const bestUrl = c => (c.tested || !c.alts ? c : c.alts[0]).url;
+const sources = c => (c.tested ? [c, ...(c.alts || [])] : [...(c.alts || []), c]).filter(s => !blocked(s));
+const appOnly = c => !sources(c).length;
+const NATIVE = !!document.createElement("video").canPlayType("application/vnd.apple.mpegurl");
+const PLUTO_HERE = NATIVE && "WebKitPlaybackTargetAvailabilityEvent" in window;
 
 // ---------- lista ----------
 const listUrl = k => k === "favs" ? "" : BASE + (k === "all" ? "index.m3u" : k === "por" ? "languages/por.m3u" : k === "sports" ? "categories/sports.m3u" : `countries/${k}.m3u`);
@@ -112,9 +145,13 @@ async function loadList(k){
   if (k === "favs"){ S.channels = S.favs.slice(); return ready(); }
   status("Carregando canais…");
   try {
-    const {text, stale} = await fetchList(listUrl(k));
+    const [{text, stale}, extra] = await Promise.all([
+      fetchList(listUrl(k)),
+      k === "br" || k === "por" ? fetchList(EXTRA).catch(() => null) : null // sem ela a lista principal continua valendo
+    ]);
     if (id !== S.loadId) return;
     S.channels = parseM3U(text);
+    if (extra) S.channels = mergeLists(S.channels, parseM3U(extra.text));
     ready(stale);
   } catch(err){
     if (id !== S.loadId) return;
@@ -146,14 +183,14 @@ function drawCats(){
 function apply(){
   const words = norm(S.q).split(/\s+/).filter(Boolean);
   const match = S.channels.filter(c => (!S.cat || c.cats.includes(S.cat)) && (!words.length || words.every(w => norm(c.name).includes(w))));
-  S.shown = S.hideBad && S.list !== "favs" ? match.filter(c => !appOnly(c) && !failed(c)) : match;
+  S.shown = S.hideBad && S.list !== "favs" ? match.filter(c => !appOnly(c) && !failed(c) && !c.down) : match;
   const hidden = match.length - S.shown.length;
   $("grid").replaceChildren(); S.drawn = 0;
   $("count").textContent = `${S.shown.length} ${S.shown.length === 1 ? "canal" : "canais"}` + (hidden ? ` · ${hidden} ${hidden === 1 ? "oculto" : "ocultos"}` : "");
   if (S.shown.length) status("");
   else if (S.list === "favs" && !S.favs.length) status("Nenhum favorito ainda. Toque na estrela de um canal para guardá-lo aqui.");
   else if (!S.channels.length) status("Esta lista não tem canais no momento. Escolha outra.");
-  else if (hidden) status("Os canais encontrados não abrem no navegador.", {label: "Mostrar mesmo assim", run: () => $("hide").click()});
+  else if (hidden) status("Os canais encontrados estão fora do ar ou não abrem no navegador.", {label: "Mostrar mesmo assim", run: () => $("hide").click()});
   else status("Nenhum canal encontrado com esse filtro.");
   drawMore();
 }
@@ -176,6 +213,9 @@ function badges(c){
   if (c.quality) b.push(["", c.quality]);
   if (appOnly(c)) b.push(["warn", "Só em app", "O navegador não consegue abrir este endereço; funciona em apps como o VLC"]);
   else if (failed(c)) b.push(["warn", "Falhou há pouco"]);
+  else if (c.down) b.push(["warn", "Fora do ar", "Não respondeu no último teste diário"]);
+  else if (plutoId(c) && !PLUTO_HERE) b.push(["", "Abre na Pluto TV"]);
+  else if (isTested(c)) b.push(["ok", "Testado", "Respondeu no último teste diário da lista"]);
   if (c.geo) b.push(["", "Restrito por país"]);
   if (c.partial) b.push(["", "Não é 24h"]);
   return b.map(([k, t, title = ""]) => el("span", {className: "bdg " + k, textContent: t, title}));
@@ -223,6 +263,9 @@ function overlay(msg, kind = ""){
   $("ov").hidden = !msg; $("ov").className = "ov " + kind;
   $("ov-msg").textContent = msg || "";
   $("retry").hidden = kind !== "err";
+  const pid = kind === "err" && S.cur && plutoId(S.cur);
+  $("pluto").hidden = !pid;
+  if (pid) $("pluto").href = "https://pluto.tv/br/live-tv/" + pid;
 }
 
 async function play(c){
@@ -237,47 +280,66 @@ async function play(c){
   markCurrent();
   $("player").scrollIntoView({behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start"});
   if (appOnly(c)) return overlay("Este canal não abre no navegador. Copie o link e abra em um app como o VLC.", "err");
+  if (plutoId(c) && !PLUTO_HERE && !c.alts) return overlay("A Pluto TV só permite assistir a este canal no site dela.", "err");
   overlay("Abrindo o canal…");
 
   const alive = () => id === S.playId;
-  const fail = () => {
-    if (!alive()) return;
-    stop();
-    const now = Date.now();
-    S.fails = Object.fromEntries(Object.entries(S.fails).filter(([, t]) => now - t < FAIL_TTL));
-    S.fails[c.url] = now; store.set("fails", S.fails);
-    overlay(c.geo ? "O canal não abriu. Ele é restrito a alguns países." : "O canal não abriu. Pode estar fora do ar ou não permitir navegadores.", "err");
-  };
-  const armTimeout = () => { clearTimeout(timer); timer = setTimeout(fail, START_TIMEOUT); };
+  const list = sources(c);
+  let at = -1, reason = "";
   const start = () => video.play().catch(e => {
     // o navegador pode exigir um toque antes de tocar com som
     if (alive() && e.name === "NotAllowedError"){ clearTimeout(timer); overlay(""); }
   });
+  const giveUp = () => {
+    stop();
+    const now = Date.now();
+    S.fails = Object.fromEntries(Object.entries(S.fails).filter(([, t]) => now - t < FAIL_TTL));
+    S.fails[c.url] = now; store.set("fails", S.fails);
+    overlay(plutoId(c) ? "A Pluto TV não liberou este canal aqui. Assista no site dela." : "O canal não abriu: " + (reason || "o navegador não conseguiu ler a transmissão") + "." + (c.geo ? " Ele é restrito a alguns países." : ""), "err");
+  };
+  // tenta o próximo endereço do canal; quando acabam, mostra o motivo
+  const nextSource = () => {
+    if (!alive()) return;
+    clearTimeout(timer);
+    if (hls){ hls.destroy(); hls = null; }
+    video.onerror = null; video.removeAttribute("src");
+    if (++at >= list.length) return giveUp();
+    if (at) overlay("Tentando outro endereço do canal…");
+    open(list[at].url);
+  };
+  const armTimeout = () => { clearTimeout(timer); timer = setTimeout(() => { reason = "o servidor demorou demais para responder"; nextSource(); }, START_TIMEOUT); };
   video.onplaying = () => {
     clearTimeout(timer); overlay("");
     if (S.fails[c.url]){ delete S.fails[c.url]; store.set("fails", S.fails); }
   };
-  armTimeout();
-  const native = () => { video.onerror = fail; video.src = c.url; armTimeout(); start(); };
-  const canNative = !!video.canPlayType("application/vnd.apple.mpegurl");
-  if (!/\.(m3u8?|php)(\?|$)/i.test(c.url) && /\.(mp4|webm|mp3|aac|ogg)(\?|$)/i.test(c.url)) return native();
+  const native = url => { video.onerror = nextSource; video.src = url; armTimeout(); start(); };
 
-  let Hls = null;
-  try { Hls = await loadHls(); } catch(e){}
-  if (!alive()) return;
-  if (!Hls || !Hls.isSupported()) return canNative ? native() : fail();
-  hls = new Hls({capLevelToPlayerSize: true, liveDurationInfinity: true});
-  let recovered = false;
-  hls.on(Hls.Events.MANIFEST_PARSED, start);
-  hls.on(Hls.Events.ERROR, (_, d) => {
-    if (!d.fatal || !alive()) return;
-    if (d.type === Hls.ErrorTypes.MEDIA_ERROR && !recovered){ recovered = true; armTimeout(); hls.recoverMediaError(); start(); return; }
-    // o leitor nativo (Safari) não depende de CORS, então vale uma segunda chance
-    hls.destroy(); hls = null;
-    if (canNative) native(); else fail();
-  });
-  hls.loadSource(c.url);
-  hls.attachMedia(video);
+  async function open(url){
+    armTimeout();
+    if (plutoId({url})) return PLUTO_HERE ? native(url) : nextSource();
+    const mine = at;
+    let Hls = null;
+    try { Hls = await loadHls(); } catch(e){}
+    if (!alive() || mine !== at) return;
+    if (!Hls || !Hls.isSupported()) return NATIVE ? native(url) : nextSource();
+    const h = hls = new Hls({capLevelToPlayerSize: true, liveDurationInfinity: true});
+    let recovered = false, retried = false;
+    h.on(Hls.Events.MANIFEST_PARSED, start);
+    h.on(Hls.Events.ERROR, (_, d) => {
+      if (!d.fatal || !alive() || hls !== h) return;
+      if (d.type === Hls.ErrorTypes.MEDIA_ERROR && !recovered){ recovered = true; armTimeout(); h.recoverMediaError(); start(); return; }
+      const code = d.response?.code || 0;
+      // alguns servidores recusam um pedido e aceitam o seguinte
+      if (code === 403 && !retried){ retried = true; setTimeout(() => { if (alive() && hls === h) h.loadSource(url); }, 1500); return; }
+      reason = code === 403 || code === 401 ? "o servidor da emissora recusou o acesso" : code === 404 || code === 410 ? "a transmissão não existe mais neste endereço" : code >= 400 ? `o servidor da emissora está com erro (${code})` : d.type === Hls.ErrorTypes.NETWORK_ERROR ? "o servidor está fora do ar ou não aceita navegadores" : "";
+      h.destroy(); hls = null;
+      // sem resposta legível pode ser CORS, que o leitor nativo não exige
+      if (NATIVE && code < 400) native(url); else nextSource();
+    });
+    h.loadSource(url);
+    h.attachMedia(video);
+  }
+  nextSource();
 }
 
 function step(d){
@@ -288,8 +350,8 @@ function step(d){
 async function copy(){
   const b = $("copy");
   let ok = true;
-  try { await navigator.clipboard.writeText(S.cur.url); } catch(e){ ok = false; }
-  if (!ok){ prompt("Copie o link do canal:", S.cur.url); return; }
+  try { await navigator.clipboard.writeText(bestUrl(S.cur)); } catch(e){ ok = false; }
+  if (!ok){ prompt("Copie o link do canal:", bestUrl(S.cur)); return; }
   b.textContent = "Link copiado"; setTimeout(() => b.textContent = "Copiar link", 1800);
 }
 

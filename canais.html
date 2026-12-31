@@ -38,6 +38,7 @@ header h1{margin:0;font-family:var(--f-display);font-size:21px;letter-spacing:.0
 .p-id{flex:1 1 220px;min-width:0}
 .p-id h2{margin:0;font-family:var(--f-display);font-size:19px;line-height:1.2;overflow-wrap:anywhere}
 .p-act{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+a.btn{display:inline-flex;align-items:center;color:var(--ink);text-decoration:none}
 .btn{min-height:40px;padding:0 14px;border:1px solid var(--line-2);border-radius:9px;font-weight:600;font-size:13.5px;background:var(--panel)}
 
 .tools{display:grid;grid-template-columns:minmax(180px,260px) minmax(0,1fr) auto;gap:10px;align-items:center;padding-block:16px 10px}
@@ -64,6 +65,7 @@ header h1{margin:0;font-family:var(--f-display);font-size:21px;letter-spacing:.0
 .ch-txt small{color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .bdgs,#p-meta{display:flex;gap:5px;flex-wrap:wrap;margin-top:3px}
 .bdg{font-size:11px;padding:1px 6px;border-radius:5px;background:rgba(255,255,255,.08);color:var(--muted)}
+.bdg.ok{color:#5EE0AE;background:rgba(52,211,153,.12)}
 .bdg.warn{color:var(--gold);background:rgba(255,196,68,.12)}
 .star{flex:none;width:44px;min-height:44px;font-size:20px;color:var(--muted)}
 .star[aria-pressed=true]{color:var(--gold)}
@@ -82,7 +84,7 @@ footer a{color:var(--cyan)}
   <section id="player" aria-label="Player" hidden>
     <div class="stage">
       <video id="video" controls playsinline></video>
-      <div id="ov" class="ov" role="status" hidden><p id="ov-msg"></p><button id="retry" class="btn" type="button" hidden>Tentar de novo</button></div>
+      <div id="ov" class="ov" role="status" hidden><p id="ov-msg"></p><button id="retry" class="btn" type="button" hidden>Tentar de novo</button><a id="pluto" class="btn" target="_blank" rel="noopener" hidden>Assistir na Pluto TV</a></div>
     </div>
     <div class="p-bar">
       <div class="p-id"><h2 id="p-name"></h2><div id="p-meta"></div></div>
@@ -92,7 +94,7 @@ footer a{color:var(--cyan)}
   <div class="tools">
     <div><label class="sr" for="list">Lista de canais</label><select id="list"></select></div>
     <div><label class="sr" for="q">Buscar canal</label><input id="q" type="search" placeholder="Buscar canal" autocomplete="off"></div>
-    <label class="ck"><input id="hide" type="checkbox"> Só os que abrem no navegador</label>
+    <label class="ck"><input id="hide" type="checkbox"> Só os que devem abrir</label>
   </div>
   <div id="cats" class="cats" role="group" aria-label="Categorias"></div>
   <p id="count" aria-live="polite"></p>
@@ -100,7 +102,7 @@ footer a{color:var(--cyan)}
   <ul id="grid" class="grid"></ul>
   <button id="more" class="btn" type="button" hidden>Mostrar mais</button>
 </main>
-<footer><div class="wrap">Listas públicas do projeto <a href="https://github.com/iptv-org/iptv" rel="noopener" target="_blank">iptv-org</a>. O Tabelando não hospeda nem retransmite os canais.</div></footer>
+<footer><div class="wrap">Listas públicas do projeto <a href="https://github.com/iptv-org/iptv" rel="noopener" target="_blank">iptv-org</a> e da <a href="https://github.com/SamuelSantos-R/cattv-playlist" rel="noopener" target="_blank">cattv-playlist</a>. O Tabelando não hospeda nem retransmite os canais.</div></footer>
 <script type="module" src="canais.js"></script>
 </body>
 </html>
