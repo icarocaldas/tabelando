@@ -21,7 +21,7 @@ AQUI = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(AQUI, '..', 'android'))
 import monta as comum  # noqa: E402
 
-NOME = 'Tabelando TV'
+NOME, VERSAO = 'Tabelando TV', '1.0.1'
 comum.OFICIAIS['2c46c2bd60b38bb60eb0a5e3468bfd43e9235521eae2910b8c81455e46335c5c'] = 'kodi-21.3-Omega-x64.exe'
 # bibliotecas da Microsoft que o Kodi usa; ficam na pasta do app para não exigir administrador
 RUNTIME = ['concrt140.dll', 'msvcp140.dll', 'msvcp140_1.dll', 'msvcp140_2.dll', 'msvcp140_atomic_wait.dll',
@@ -48,9 +48,9 @@ def runtime(redist, d, tmp):
                     if f.read(4) == b'MSCF':
                         sete(sub, sub + '_d')
             for p in glob.glob(f'{sai}/**/*', recursive=True):
-                nome = os.path.basename(p).lower()
-                base = nome.split('.dll')[0] + '.dll'
-                if os.path.isfile(p) and base in RUNTIME and pefile.PE(p, fast_load=True).FILE_HEADER.Machine == 0x8664:
+                # o pacote traz também as versões ARM, com final _arm64; uma delas se declara de 64 bits comum
+                base = os.path.basename(p).lower().replace('.dll_amd64', '.dll')
+                if os.path.isfile(p) and base in RUNTIME:
                     achados[base] = p
             i += tam
         else:
@@ -60,6 +60,26 @@ def runtime(redist, d, tmp):
         raise SystemExit(f'Bibliotecas não encontradas: {sorted(faltam)}')
     for nome, p in achados.items():
         shutil.copy(p, f'{d}/{nome}')
+
+
+def bibliotecas(d):
+    """Confere se todo programa é x64 puro e se as funções pedidas entre eles existem."""
+    pes, exporta = {}, {}
+    for p in glob.glob(f'{d}/**/*', recursive=True):
+        if p.lower().endswith(('.dll', '.exe', '.pyd')) and 'distutils' not in p and os.path.isfile(p):
+            pe = pes[p] = pefile.PE(p)
+            exp = getattr(pe, 'DIRECTORY_ENTRY_EXPORT', None)
+            exporta[os.path.basename(p).lower()] = {y for x in exp.symbols for y in (x.name, x.ordinal)} if exp else set()
+    for p, pe in pes.items():
+        lc = getattr(pe, 'DIRECTORY_ENTRY_LOAD_CONFIG', None)
+        if pe.FILE_HEADER.Machine != 0x8664 or (lc and getattr(lc.struct, 'CHPEMetadataPointer', 0)):
+            raise SystemExit(f'{p} não é um programa x64 comum.')
+        for e in getattr(pe, 'DIRECTORY_ENTRY_IMPORT', []):
+            dll = e.dll.decode().lower()
+            faltam = [x.name or x.ordinal for x in e.imports if (x.name or x.ordinal) not in exporta[dll]] if dll in exporta else []
+            if faltam or (dll not in exporta and dll.startswith(('msvcp', 'vcruntime', 'concrt'))):
+                raise SystemExit(f'{p} pede de {dll} o que não existe: {faltam[:5]}')
+    print(len(pes), 'programas e bibliotecas conferidos')
 
 
 def _bloco(chave, valor=b'', filhos=(), texto=False):
@@ -114,8 +134,8 @@ def executavel(d, ico):
                 fixo = b[onde + 40:onde + 92]
                 if fixo[:4] != b'\xbd\x04\xef\xfe':
                     raise SystemExit('Informações de versão fora do esperado.')
-                campos = {'CompanyName': 'Tabelando', 'FileDescription': NOME, 'FileVersion': comum.VERSAO, 'ProductName': NOME,
-                          'ProductVersion': comum.VERSAO, 'LegalCopyright': 'Copyright (c) XBMC Foundation. GPL-2.0-or-later.'}
+                campos = {'CompanyName': 'Tabelando', 'FileDescription': NOME, 'FileVersion': VERSAO, 'ProductName': NOME,
+                          'ProductVersion': VERSAO, 'LegalCopyright': 'Copyright (c) XBMC Foundation. GPL-2.0-or-later.'}
                 v = _bloco('VS_VERSION_INFO', bytes(fixo), [
                     _bloco('StringFileInfo', filhos=[_bloco('040904b0', filhos=[_bloco(k, (t + '\0').encode('utf-16le'), texto=True) for k, t in campos.items()], texto=True)], texto=True),
                     _bloco('VarFileInfo', filhos=[_bloco('Translation', struct.pack('<HH', 0x409, 1200))], texto=True)])
@@ -154,7 +174,8 @@ def main():
         runtime(f'{d}/$TEMP/vcredist/vcredist_x64.exe', d, tmp)
         for p in ('$TEMP', '$PLUGINSDIR'):
             shutil.rmtree(f'{d}/{p}')
-        for p in ('Uninstall.exe', 'AppxManifest.xml'):
+        # a zlibd.dll é uma sobra de depuração que ninguém carrega
+        for p in ('Uninstall.exe', 'AppxManifest.xml', 'zlibd.dll'):
             os.remove(f'{d}/{p}')
         comum.midia(f'{d}/media')
         comum.conteudo(d, o.portugues)
@@ -162,7 +183,8 @@ def main():
         executavel(d, f'{tmp}/tabelando.ico')
         subprocess.run(['convert', '-size', '164x314', 'gradient:#05080A-#2c4510', '(', f'{AQUI}/../android/marca/icone.png', '-fuzz', '3%', '-transparent', '#05080A',
                         '-resize', '130x130', ')', '-gravity', 'center', '-composite', '-alpha', 'off', f'BMP3:{tmp}/lateral.bmp'], check=True)
-        subprocess.run(['makensis', '-V2', '-INPUTCHARSET', 'UTF8', f'-DORIGEM={os.path.abspath(d)}', f'-DICONE={tmp}/tabelando.ico', f'-DLATERAL={tmp}/lateral.bmp', f'-DVERSAO={comum.VERSAO}',
+        bibliotecas(d)
+        subprocess.run(['makensis', '-V2', '-INPUTCHARSET', 'UTF8', f'-DORIGEM={os.path.abspath(d)}', f'-DICONE={tmp}/tabelando.ico', f'-DLATERAL={tmp}/lateral.bmp', f'-DVERSAO={VERSAO}',
                         f'-DSAIDA={os.path.abspath(o.saida)}', f'{AQUI}/instalador.nsi'], check=True)
     print(os.path.getsize(o.saida), hashlib.sha256(open(o.saida, 'rb').read()).hexdigest())
 
