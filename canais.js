@@ -215,19 +215,72 @@ function decode(buf){
   const t = new TextDecoder().decode(buf);
   return t.includes("\uFFFD") ? new TextDecoder("windows-1252").decode(buf) : t;
 }
+// ZIP: junta num texto só todas as listas M3U que estão dentro. Nada do pacote é executado.
+async function inflate(bytes, left){
+  const rd = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate-raw")).getReader(), parts = [];
+  let size = 0;
+  for (;;){
+    const {done, value} = await rd.read();
+    if (done) return new Uint8Array(await new Blob(parts).arrayBuffer());
+    if ((size += value.length) > left){ rd.cancel().catch(() => {}); throw new Error("As listas dentro do ZIP passam de 60 MB."); }
+    parts.push(value);
+  }
+}
+async function unzipLists(buf){
+  const v = new DataView(buf), u8 = new Uint8Array(buf), broken = () => new Error("O ZIP está danificado ou incompleto.");
+  // o índice fica no fim do arquivo, antes de um comentário de até 64 KB
+  let end = buf.byteLength - 22;
+  while (end >= 0 && v.getUint32(end, true) !== 0x06054b50) end = end > buf.byteLength - 22 - 65535 ? end - 1 : -1;
+  if (end < 0) throw broken();
+  const texts = [];
+  let kodi = false, locked = false, odd = false, left = MAX_FILE;
+  try {
+    let at = v.getUint32(end + 16, true);
+    for (let i = v.getUint16(end + 10, true); i > 0; i--){
+      if (v.getUint32(at, true) !== 0x02014b50) throw broken();
+      const flags = v.getUint16(at + 8, true), method = v.getUint16(at + 10, true), size = v.getUint32(at + 20, true), len = v.getUint16(at + 28, true), head = v.getUint32(at + 42, true);
+      const name = new TextDecoder().decode(u8.subarray(at + 46, at + 46 + len));
+      at += 46 + len + v.getUint16(at + 30, true) + v.getUint16(at + 32, true);
+      if (/(^|\/)addon\.xml$/i.test(name)) kodi = true;
+      if (!/\.(m3u8?|txt)$/i.test(name) || /(^|\/)(__MACOSX\/|\._)/.test(name)) continue;
+      if (flags & 1){ locked = true; continue; }
+      if (method !== 0 && method !== 8){ odd = true; continue; }
+      const from = head + 30 + v.getUint16(head + 26, true) + v.getUint16(head + 28, true), raw = u8.subarray(from, from + size);
+      if (raw.length < size) throw broken();
+      if (!method && size > left) throw new Error("As listas dentro do ZIP passam de 60 MB.");
+      const out = method ? await inflate(raw, left) : raw;
+      left -= out.length;
+      const text = decode(out);
+      if (/^\s*#EXTINF/m.test(text) && !/^#EXT-X-/m.test(text)) texts.push(text);
+    }
+  } catch(e){ throw e.message.startsWith("As listas") ? e : broken(); }
+  if (texts.length) return texts.join("\n");
+  throw new Error(locked ? "O ZIP tem senha. Descompacte e escolha a lista." : odd ? "O navegador não abre este tipo de compactação. Descompacte e escolha a lista." : kodi ? "Este ZIP é uma extensão do Kodi, sem lista M3U dentro. Aqui só entram listas." : "Não há lista M3U dentro deste ZIP.");
+}
+async function readFile(buf){
+  const h = String.fromCharCode(...new Uint8Array(buf, 0, Math.min(6, buf.byteLength)));
+  if (/^PK(\x03\x04|\x05\x06)/.test(h)){
+    if (!("DecompressionStream" in window)) throw new Error("Este navegador não abre ZIP. Atualize-o ou descompacte e escolha a lista.");
+    return unzipLists(buf);
+  }
+  if (/^(Rar!|7z\xBC\xAF)/.test(h)) throw new Error("RAR e 7z não abrem aqui. Descompacte ou use ZIP.");
+  return decode(buf);
+}
 async function download(url){
   if (location.protocol === "https:" && url.startsWith("http:")) throw new Error("O navegador não deixa este site ler links http. Baixe a lista e use “Escolher arquivo”.");
   let r;
   try { r = await fetch(url, {signal: AbortSignal.timeout(60000), cache: "no-cache", referrerPolicy: "no-referrer"}); }
   catch(e){ throw new Error("O site da lista não respondeu ou não deixa outros sites lerem o arquivo. Baixe a lista e use “Escolher arquivo”."); }
   if (!r.ok) throw new Error(r.status === 404 ? "Não existe lista neste link." : `O site da lista respondeu com erro (${r.status}).`);
-  return decode(await r.arrayBuffer());
+  const buf = await r.arrayBuffer();
+  if (buf.byteLength > MAX_FILE) throw new Error("O arquivo passa de 60 MB.");
+  return readFile(buf);
 }
 // guarda a lista; importar de novo o mesmo link ou arquivo atualiza a que já existe
 async function saveList(name, url, text){
   if (/^#EXT-X-/m.test(text)) throw new Error("Este link é de uma transmissão só, não de uma lista de canais.");
   const channels = readMine(text);
-  if (!channels.length) throw new Error("Não encontrei canais aí. Confira se é uma lista M3U.");
+  if (!channels.length) throw new Error("Não encontrei canais aí. Confira se é uma lista M3U ou um ZIP com listas.");
   const old = M.lists.find(l => url ? l.url === url : !l.url && l.name === name), now = Date.now();
   const l = {id: old?.id || now + "-" + Math.random().toString(36).slice(2, 8), name, url, added: old?.added || now, at: now};
   let kept = true;
@@ -772,7 +825,7 @@ $("imp-form").onsubmit = async e => {
   const url = new URL(u);
   let file = url.pathname.split("/").pop();
   try { file = decodeURIComponent(file); } catch(err){}
-  const name = file.replace(/\.(m3u8?|txt|php)$/i, "") || url.hostname;
+  const name = file.replace(/\.(m3u8?|txt|php|zip)$/i, "") || url.hostname;
   if (await importing(async () => summary(await saveList(name, u, await download(u)), name))) $("imp-url").value = "";
 };
 $("imp-file").onchange = async e => {
@@ -780,10 +833,10 @@ $("imp-file").onchange = async e => {
   if (files.length) await importing(async () => {
     const done = [], bad = [];
     for (const f of files){
-      const name = f.name.replace(/\.(m3u8?|txt)$/i, "");
+      const name = f.name.replace(/\.(m3u8?|txt|zip)$/i, "");
       try {
         if (f.size > MAX_FILE) throw new Error("O arquivo passa de 60 MB.");
-        done.push(summary(await saveList(name, "", decode(await f.arrayBuffer())), name));
+        done.push(summary(await saveList(name, "", await readFile(await f.arrayBuffer())), name));
       } catch(err){ bad.push(`${name}: ${err.message}`); }
     }
     if (!done.length) throw new Error(bad.join(" "));

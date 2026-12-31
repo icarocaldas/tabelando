@@ -207,12 +207,12 @@ footer a{color:var(--lime)}
 </header>
 <main id="main" class="wrap list">
   <section id="import" aria-labelledby="imp-h" hidden>
-    <h2 id="imp-h">Importar lista M3U</h2>
-    <p>Cole o link da lista ou escolha um arquivo. Aqui ela é separada em canais, filmes e séries. Os canais entram também nas outras abas, conforme a categoria. As listas ficam guardadas só neste aparelho.</p>
+    <h2 id="imp-h">Importar lista M3U ou ZIP</h2>
+    <p>Cole o link ou escolha um arquivo. De um ZIP entram todas as listas M3U que estiverem dentro. Aqui ela é separada em canais, filmes e séries. Os canais entram também nas outras abas, conforme a categoria. As listas ficam guardadas só neste aparelho.</p>
     <form id="imp-form" class="imp-form">
-      <label class="sr" for="imp-url">Link da lista M3U</label><input id="imp-url" type="text" inputmode="url" placeholder="https://…/lista.m3u" autocomplete="off" spellcheck="false">
+      <label class="sr" for="imp-url">Link da lista M3U ou do ZIP</label><input id="imp-url" type="text" inputmode="url" placeholder="https://…/lista.m3u" autocomplete="off" spellcheck="false">
       <button id="imp-add" class="btn main" type="submit">Importar link</button>
-      <span><input id="imp-file" class="sr" type="file" multiple accept=".m3u,.m3u8,.txt,audio/x-mpegurl,application/vnd.apple.mpegurl,application/octet-stream,text/plain"><label class="btn" for="imp-file" style="width:100%">Escolher arquivo</label></span>
+      <span><input id="imp-file" class="sr" type="file" multiple accept=".m3u,.m3u8,.txt,.zip,application/zip,application/x-zip-compressed,audio/x-mpegurl,application/vnd.apple.mpegurl,application/octet-stream,text/plain"><label class="btn" for="imp-file" style="width:100%">Escolher arquivo</label></span>
     </form>
     <p id="imp-msg" role="status" hidden></p>
     <ul id="imp-lists"></ul>
