@@ -8,7 +8,24 @@ const EXTRAS = [
 // arquivos de origem do iptv-org: têm vários endereços por canal, enquanto a lista publicada só traz um
 const STREAMS = "https://raw.githubusercontent.com/iptv-org/iptv/master/streams/";
 // canais de esporte gratuitos que respondem e aceitam navegador; aparecem primeiro, nesta ordem
-const TOP_SPORTS = ["ge Fast", "FIFA+ Portuguese", "Real Madrid TV English HD", "FIFA+ Hispanic America", "beIN SPORTS XTRA en Espanol", "World of Freesports", "FUEL TV", "RACER International", "FloRacing", "FloHockey", "Swerve Combat", "MMA-TV.com", "Swerve Sports", "Unbeaten", "World Poker Tour UK", "Lacrosse TV", "HBCU-GO Sports", "Game+", "Nautical Channel", "Horse TV", "Red Bull TV BR", "TyC Sports", "CBS Sports Golazo Network"];
+const TOP_SPORTS = ["ge Fast", "FIFA+ Portuguese", "Real Madrid TV English HD", "The NBA Channel", "UFC", "PFL MMA", "Fight Network", "Glory Kickboxing Poland", "Channel Fight", "FIFA+ Hispanic America", "beIN SPORTS XTRA en Espanol", "World of Freesports", "FUEL TV", "RACER International", "FloRacing", "FloHockey", "Swerve Combat", "MMA-TV.com", "Swerve Sports", "Unbeaten", "World Poker Tour UK", "Lacrosse TV", "HBCU-GO Sports", "Game+", "Nautical Channel", "Horse TV", "Red Bull TV BR", "TyC Sports", "CBS Sports Golazo Network"];
+// canais gratuitos das próprias ligas que a lista de esportes do iptv-org não traz (ou traz só em endereço que não abre)
+const OWN_SPORTS = `
+#EXTINF:-1 group-title="Sports",The NBA Channel (1080p) [Geo-blocked]
+https://pb-5pdyic0cu7tri.akamaized.net/NBA.m3u8
+#EXTINF:-1 group-title="Sports",UFC (1080p)
+https://linear-893.frequency.stream/dist/xumo/893/hls/master/playlist.m3u8
+#EXTINF:-1 group-title="Sports",UFC (1080p)
+https://pb-ljudrmfw5j68n.akamaized.net/playlist.m3u8
+#EXTINF:-1 group-title="Sports",PFL MMA (1080p)
+https://a883593c.wurl.com/master/f36d25e7e52f1ba8d7e56eb859c636563214f541/UmFrdXRlblRWLWV1X1BGTE1NQV9ITFM/playlist.m3u8
+#EXTINF:-1 group-title="Sports",PFL MMA (1080p)
+https://d2w9b8sam7j3zv.cloudfront.net/v1/pfl_pflmma_1/samsungheadend_us/latest/main/hls/playlist.m3u8
+#EXTINF:-1 group-title="Sports",Fight Network (720p)
+https://a-cdn.klowdtv.com/live2/fight_720p/playlist.m3u8
+#EXTINF:-1 group-title="Sports",Channel Fight (1080p)
+https://d15wqvt0xm15k4.cloudfront.net/scheduler/scheduleMaster/266.m3u8
+`;
 // o mesmo para filmes: Brasil, depois espanhol, depois inglês
 const TOP_MOVIES = ["MyTime Movie Network (Brazil)", "CINDIE TV", "Classique TV", "Filmex", "Filmex Clasico", "Runtime Espanol", "Cine Friki", "Cine Western (Spain)", "24 Hour Free Movies", "Gravitas Movies", "MovieSphere UK", "GREAT! movies", "Cinevault 80s", "DUST", "OuterSphere", "Grjngo Western Movies"];
 // listas por tema: categoria nas listas e atalhos para onde o conteúdo passa oficialmente
@@ -206,7 +223,7 @@ async function loadList(k){
     S.channels = parseM3U(text);
     const spares = parseM3U(spare.text);
     if (more.length){
-      const lists = more.map(m => parseM3U(m.text)), extra = lists.flat();
+      const lists = more.map(m => parseM3U(m.text)), extra = [...lists.flat(), ...(k === "sports" ? parseM3U(OWN_SPORTS) : [])];
       for (const x of extra) if (TOP_SPORTS.includes(x.name)) x.cats = ["sports"];
       // nas listas por tema só entram os canais do tema (ou os que ela já tem)
       const ids = new Set(S.channels.map(c => c.id).filter(Boolean));
@@ -274,8 +291,8 @@ function badges(c){
   if (appOnly(c)) b.push(["warn", "Só em app", "O navegador não consegue abrir este endereço; funciona em apps como o VLC"]);
   else if (failed(c)) b.push(["warn", "Falhou há pouco"]);
   else if (c.down) b.push(["warn", "Fora do ar", "Não respondeu no último teste diário"]);
-  else if (plutoId(c) && !PLUTO_HERE) b.push(["", "Abre na Pluto TV"]);
-  else if (isTested(c)) b.push(["ok", "Testado", "Respondeu no último teste diário da lista"]);
+  else if (!PLUTO_HERE && sources(c).every(plutoId)) b.push(["", "Abre na Pluto TV"]);
+  else if (isTested(c)) b.push(["ok", "Testado", "Respondeu no último teste"]);
   if (c.geo) b.push(["", "Restrito por país"]);
   if (c.partial) b.push(["", "Não é 24h"]);
   return b.map(([k, t, title = ""]) => el("span", {className: "bdg " + k, textContent: t, title}));
