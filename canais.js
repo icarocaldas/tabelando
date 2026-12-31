@@ -9,6 +9,24 @@ const EXTRAS = [
 const STREAMS = "https://raw.githubusercontent.com/iptv-org/iptv/master/streams/";
 // canais de esporte gratuitos que respondem e aceitam navegador; aparecem primeiro, nesta ordem
 const TOP_SPORTS = ["ge Fast", "FIFA+ Portuguese", "Real Madrid TV English HD", "FIFA+ Hispanic America", "beIN SPORTS XTRA en Espanol", "World of Freesports", "FUEL TV", "RACER International", "FloRacing", "FloHockey", "Swerve Combat", "MMA-TV.com", "Swerve Sports", "Unbeaten", "World Poker Tour UK", "Lacrosse TV", "HBCU-GO Sports", "Game+", "Nautical Channel", "Horse TV", "Red Bull TV BR", "TyC Sports", "CBS Sports Golazo Network"];
+// o mesmo para filmes: Brasil, depois espanhol, depois inglês
+const TOP_MOVIES = ["MyTime Movie Network (Brazil)", "CINDIE TV", "Classique TV", "Filmex", "Filmex Clasico", "Runtime Espanol", "Cine Friki", "Cine Western (Spain)", "24 Hour Free Movies", "Gravitas Movies", "MovieSphere UK", "GREAT! movies", "Cinevault 80s", "DUST", "OuterSphere", "Grjngo Western Movies"];
+// listas por tema: categoria nas listas e atalhos para onde o conteúdo passa oficialmente
+const THEMES = {
+  sports: {cat: "sports", links: [
+    ["CazéTV", "grátis no YouTube", "https://www.youtube.com/@CazeTV"],
+    ["Canal GOAT", "grátis no YouTube", "https://www.youtube.com/results?search_query=Canal+GOAT+ao+vivo"],
+    ["ESPN", "assinatura Disney+", "https://www.disneyplus.com/pt-br"],
+    ["SporTV", "assinatura Globoplay", "https://globoplay.globo.com/"],
+    ["Premiere", "assinatura", "https://premiere.globo.com/"]
+  ]},
+  movies: {cat: "movies", links: [
+    ["Pluto TV", "grátis", "https://pluto.tv/br"],
+    ["Mercado Play", "grátis", "https://play.mercadolivre.com.br/"],
+    ["Itaú Cultural Play", "grátis, cinema brasileiro", "https://www.itauculturalplay.com.br/"],
+    ["Sesc Digital", "grátis", "https://sesc.digital/"]
+  ]}
+};
 const HLS_SRC = "vendor/hls-1.7.5.min.js";
 const PAGE = 60;            // canais desenhados por vez
 const FAIL_TTL = 2 * 36e5;  // por quanto tempo um canal que falhou fica marcado
@@ -92,7 +110,7 @@ export function mergeLists(base, extra, complete = true, spare = []){
     byUrl.set(x.url, twin);
   }
   for (const c of out) c.down = complete && extra.length > 0 && c.id.endsWith(".br") && !c.tested && !(c.alts || []).some(s => !s.untested) && !plutoId(c);
-  const rank = c => { const i = TOP_SPORTS.indexOf(c.name); return i >= 0 ? i - TOP_SPORTS.length : isTested(c) ? 0 : 1; };
+  const rank = c => { const i = Math.max(TOP_SPORTS.indexOf(c.name), TOP_MOVIES.indexOf(c.name)); return i >= 0 ? i - 100 : isTested(c) ? 0 : c.id.endsWith(".br") ? 1 : 2; };
   return out.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name, "pt-BR"));
 }
 const catName = c => CATS[c] || c.charAt(0).toUpperCase() + c.slice(1);
@@ -131,12 +149,12 @@ const NATIVE = !!document.createElement("video").canPlayType("application/vnd.ap
 const PLUTO_HERE = NATIVE && "WebKitPlaybackTargetAvailabilityEvent" in window;
 
 // ---------- lista ----------
-const listUrl = k => k === "favs" ? "" : BASE + (k === "all" ? "index.m3u" : k === "por" ? "languages/por.m3u" : k === "sports" ? "categories/sports.m3u" : `countries/${k}.m3u`);
+const listUrl = k => k === "favs" ? "" : BASE + (k === "all" ? "index.m3u" : k === "por" ? "languages/por.m3u" : THEMES[k] ? `categories/${k}.m3u` : `countries/${k}.m3u`);
 
 function fillSelect(){
   const dn = new Intl.DisplayNames("pt-BR", {type: "region"});
   const opt = (v, t) => el("option", {value: v, textContent: t});
-  const main = el("optgroup", {label: "Listas"}, opt("sports", "Esportes"), opt("favs", "★ Meus favoritos"), opt("br", "Brasil"), opt("por", "Em português"), opt("all", "Todos os canais"));
+  const main = el("optgroup", {label: "Listas"}, opt("sports", "Esportes"), opt("movies", "Filmes"), opt("favs", "★ Meus favoritos"), opt("br", "Brasil"), opt("por", "Em português"), opt("all", "Todos os canais"));
   const rest = COUNTRIES.filter(c => c !== "br").map(c => [c, dn.of(c === "uk" ? "GB" : c.toUpperCase())]).sort((a, b) => a[1].localeCompare(b[1], "pt-BR"));
   $("list").append(main, el("optgroup", {label: "Países"}, ...rest.map(([c, n]) => opt(c, n))));
   $("list").value = S.list;
@@ -158,9 +176,19 @@ async function fetchList(url){
   }
 }
 
+const QUICK = [["sports", "Esportes"], ["movies", "Filmes"], ["br", "Brasil"], ["favs", "★ Favoritos"]];
+function drawTheme(k){
+  $("quick").replaceChildren(...QUICK.map(([v, t]) => el("button", {type: "button", textContent: t, "aria-pressed": String(v === k), onclick: () => { S.q = $("q").value = ""; loadList(v); }})));
+  $("list").value = k;
+  const links = THEMES[k]?.links || [];
+  $("official").hidden = !links.length;
+  $("links").replaceChildren(...links.map(([n, d, u]) => el("a", {href: u, target: "_blank", rel: "noopener"}, el("b", {textContent: n}), el("small", {textContent: d}))));
+}
+
 async function loadList(k){
   const id = ++S.loadId;
   S.list = k; store.set("list", k);
+  drawTheme(k);
   S.cat = ""; S.channels = [];
   $("cats").replaceChildren(); $("grid").replaceChildren(); $("more").hidden = true;
   if (k === "favs"){ S.channels = S.favs.slice(); return ready(); }
@@ -170,9 +198,9 @@ async function loadList(k){
     const quiet = u => fetchList(u).catch(() => ({text: ""}));
     const [{text, stale}, spare, ...more] = await Promise.all([
       fetchList(listUrl(k)),
-      country || k === "por" || k === "sports" ? quiet(STREAMS + (country ? k : "br") + ".m3u") : {text: ""},
+      country || k === "por" || THEMES[k] ? quiet(STREAMS + (country ? k : "br") + ".m3u") : {text: ""},
       // sem as extras a lista principal continua valendo
-      ...(["br", "por", "sports"].includes(k) ? EXTRAS.map(quiet) : [])
+      ...(k === "br" || k === "por" || THEMES[k] ? EXTRAS.map(quiet) : [])
     ]);
     if (id !== S.loadId) return;
     S.channels = parseM3U(text);
@@ -180,9 +208,9 @@ async function loadList(k){
     if (more.length){
       const lists = more.map(m => parseM3U(m.text)), extra = lists.flat();
       for (const x of extra) if (TOP_SPORTS.includes(x.name)) x.cats = ["sports"];
-      // na lista de esportes só entram os canais de esporte das extras (ou os que ela já tem)
+      // nas listas por tema só entram os canais do tema (ou os que ela já tem)
       const ids = new Set(S.channels.map(c => c.id).filter(Boolean));
-      S.channels = mergeLists(S.channels, k === "sports" ? extra.filter(x => ids.has(x.id) || x.cats.some(g => CAT_KEY[norm(g)] === "sports" || g === "sports")) : extra, lists.every(l => l.length), spares);
+      S.channels = mergeLists(S.channels, THEMES[k] ? extra.filter(x => ids.has(x.id) || x.cats.some(g => (CAT_KEY[norm(g)] || g) === THEMES[k].cat)) : extra, lists.every(l => l.length), spares);
     } else if (spares.length) S.channels = mergeLists(S.channels, [], false, spares);
     ready(stale);
   } catch(err){
