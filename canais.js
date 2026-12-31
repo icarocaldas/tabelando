@@ -48,6 +48,7 @@ const GENRES = {
 };
 // listas por tema: categoria nas listas e atalhos para onde o conteúdo passa oficialmente
 const THEMES = {
+  home: {cats: ["sports", "movies", "series"], links: []},
   sports: {cats: ["sports"], links: [
     ["CazéTV", "grátis no YouTube", "https://www.youtube.com/@CazeTV"],
     ["Canal GOAT", "grátis no YouTube", "https://www.youtube.com/results?search_query=Canal+GOAT+ao+vivo"],
@@ -213,11 +214,10 @@ const store = {
   set(k, v){ try { localStorage.setItem("canais:" + k, JSON.stringify(v)); } catch(e){} }
 };
 const S = {
-  list: store.get("list", "sports"), channels: [], shown: [], drawn: 0, cat: "", q: "", hideBad: store.get("hideBad", true),
+  list: store.get("tab", "home"), channels: [], shown: [], drawn: 0, cat: "", q: "", hideBad: store.get("hideBad", true),
   favs: store.get("favs", []), fails: store.get("fails", {}), cur: null, loadId: 0, playId: 0,
   recent: store.get("recent", []), nums: new Map(), tip: null
 };
-if (S.list === "movies") S.list = "cinema"; // nome antigo da aba
 const $ = id => document.getElementById(id);
 function el(tag, props = {}, ...kids){
   const n = document.createElement(tag);
@@ -243,12 +243,12 @@ const NATIVE = !!document.createElement("video").canPlayType("application/vnd.ap
 const PLUTO_HERE = NATIVE && "WebKitPlaybackTargetAvailabilityEvent" in window;
 
 // ---------- lista ----------
-const listUrls = k => (k === "all" ? ["index.m3u"] : k === "por" ? ["languages/por.m3u"] : THEMES[k] ? THEMES[k].cats.map(c => `categories/${c}.m3u`) : [`countries/${k}.m3u`]).map(p => BASE + p);
+const listUrls = k => (k === "all" ? ["index.m3u"] : k === "por" ? ["languages/por.m3u"] : THEMES[k] ? [...THEMES[k].cats.map(c => `categories/${c}.m3u`), ...(k === "home" ? ["countries/br.m3u"] : [])] : [`countries/${k}.m3u`]).map(p => BASE + p);
 
 function fillSelect(){
   const dn = new Intl.DisplayNames("pt-BR", {type: "region"});
   const opt = (v, t) => el("option", {value: v, textContent: t});
-  const main = el("optgroup", {label: "Listas"}, opt("sports", "Esportes"), opt("cinema", "Filmes e séries"), opt("mine", "Minhas listas"), opt("favs", "★ Meus favoritos"), opt("br", "Brasil"), opt("por", "Em português"), opt("all", "Todos os canais"));
+  const main = el("optgroup", {label: "Listas"}, opt("home", "Início"), opt("sports", "Esportes"), opt("cinema", "Filmes e séries"), opt("mine", "Minhas listas"), opt("favs", "Meus favoritos"), opt("br", "Brasil"), opt("por", "Em português"), opt("all", "Todos os canais"));
   const rest = COUNTRIES.filter(c => c !== "br").map(c => [c, dn.of(c === "uk" ? "GB" : c.toUpperCase())]).sort((a, b) => a[1].localeCompare(b[1], "pt-BR"));
   $("list").append(main, el("optgroup", {label: "Países"}, ...rest.map(([c, n]) => opt(c, n))));
   $("list").value = S.list;
@@ -276,9 +276,10 @@ async function fetchMain(k){
   if (!ok.length) throw got[0].reason;
   return {text: ok.map(o => o.text).join("\n"), stale: ok.some(o => o.stale)};
 }
-const QUICK = [["sports", "Esportes"], ["cinema", "Filmes e séries"], ["br", "Brasil"], ["mine", "Minhas listas"], ["favs", "★ Favoritos"]];
+const QUICK = [["home", "Início"], ["br", "TV ao vivo"], ["sports", "Esportes"], ["cinema", "Filmes e séries"], ["mine", "Minhas listas"], ["favs", "Favoritos"]];
 function drawTheme(k){
-  $("quick").replaceChildren(...QUICK.map(([v, t]) => el("button", {type: "button", textContent: t, "aria-pressed": String(v === k), onclick: () => { S.q = $("q").value = ""; loadList(v); }})));
+  $("quick").replaceChildren(...QUICK.map(([v, t]) => el("button", {type: "button", textContent: t, "aria-pressed": String(v === k), onclick: () => { S.q = $("q").value = ""; loadList(v); }})), el("a", {href: "./", textContent: "Jogos"}));
+  $("quick").querySelector("[aria-pressed=true]")?.scrollIntoView({block: "nearest", inline: "center"});
   $("list").value = k;
   const links = THEMES[k]?.links || [];
   $("import").hidden = k !== "mine";
@@ -288,7 +289,7 @@ function drawTheme(k){
 
 async function loadList(k){
   const id = ++S.loadId;
-  S.list = k; store.set("list", k);
+  S.list = k; store.set("tab", k);
   drawTheme(k);
   S.cat = ""; S.channels = [];
   $("cats").replaceChildren(); $("grid").replaceChildren(); $("shelves").replaceChildren(); $("more").hidden = true; $("count").textContent = "";
@@ -311,11 +312,11 @@ async function loadList(k){
     const cc = "." + k, mine = myChannels().filter(c => k === "all" || (THEMES[k] ? c.cats.some(g => THEMES[k].cats.includes(g)) : c.id.endsWith(cc) || k === "br" && /brasil|brazil/i.test(c.cats.join())));
     const spares = [...parseM3U(spare.text), ...mine];
     if (more.length){
-      const lists = more.map(m => parseM3U(m.text)), extra = [...lists.flat(), ...(k === "sports" ? parseM3U(OWN_SPORTS) : [])];
+      const lists = more.map(m => parseM3U(m.text)), extra = [...lists.flat(), ...(k === "sports" || k === "home" ? parseM3U(OWN_SPORTS) : [])];
       for (const x of extra) if (TOP_SPORTS.includes(x.name)) x.cats = ["sports"];
       // nas listas por tema só entram os canais do tema (ou os que ela já tem)
       const ids = new Set(S.channels.map(c => c.id).filter(Boolean));
-      S.channels = mergeLists(S.channels, THEMES[k] ? extra.filter(x => ids.has(x.id) || x.cats.some(g => THEMES[k].cats.includes(CAT_KEY[norm(g)] || g))) : extra, lists.every(l => l.length), spares);
+      S.channels = mergeLists(S.channels, THEMES[k] && k !== "home" ? extra.filter(x => ids.has(x.id) || x.cats.some(g => THEMES[k].cats.includes(CAT_KEY[norm(g)] || g))) : extra, lists.every(l => l.length), spares);
     } else if (spares.length) S.channels = mergeLists(S.channels, [], false, spares);
     if (GENRES[k]) for (const c of S.channels){
       const n = norm(c.name);
@@ -328,7 +329,7 @@ async function loadList(k){
     status("Não deu para carregar a lista. Confira a internet e tente de novo.", {label: "Tentar de novo", run: () => loadList(k)});
   }
 }
-function ready(stale){ S.nums = new Map(S.channels.map((c, i) => [c.url, i + 1])); drawCats(); apply(); if (stale) $("count").textContent += " · lista salva, sem conexão"; }
+function ready(stale){ S.nums = new Map(S.list === "home" ? [] : S.channels.map((c, i) => [c.url, i + 1])); drawCats(); apply(); if (stale) $("count").textContent += " · lista salva, sem conexão"; }
 
 function status(msg, action){
   const box = $("status");
@@ -359,55 +360,72 @@ function apply(){
   $("grid").replaceChildren(); S.drawn = 0;
   $("count").textContent = `${S.shown.length} ${S.shown.length === 1 ? "canal" : "canais"}` + (hidden ? ` · ${hidden} ${hidden === 1 ? "oculto" : "ocultos"}` : "");
   if (S.shown.length) status("");
-  else if (S.list === "favs" && !S.favs.length) status("Nenhum favorito ainda. Toque na estrela de um canal para guardá-lo aqui.");
+  else if (S.list === "favs" && !S.favs.length) status("Nenhum favorito ainda. Toque no coração de um canal para guardá-lo aqui.");
   else if (S.list === "mine" && !S.channels.length) status("Nenhuma lista importada ainda.");
   else if (!S.channels.length) status("Esta lista não tem canais no momento. Escolha outra.");
   else if (hidden) status("Os canais encontrados estão fora do ar ou não abrem no navegador.", {label: "Mostrar mesmo assim", run: () => $("hide").click()});
   else status("Nenhum canal encontrado com esse filtro.");
+  setMode(drawShelves() ? "shelf" : "list");
   $("all-h").textContent = S.list === "favs" ? "Meus favoritos" : S.list === "mine" && !S.q && !S.cat ? "Canais das minhas listas" : S.q ? "Resultado da busca" : S.cat ? catName(S.cat) : "Todos os canais";
-  drawShelves();
-  drawMore();
+  if (S.mode === "list") drawMore(); else $("more").hidden = true;
   if (!S.cur) idle();
 }
 
-// prateleiras: só na visão geral de listas grandes; com busca ou categoria fica a grade
+// início e filmes abrem com destaque e cartazes; com busca ou categoria, viram lista
 function drawShelves(){
   const rows = [], add = (title, items, cat, total) => { if (items.length > 2) rows.push(shelf(title, items, cat, total)); };
-  if (!S.cat && !S.q && S.list !== "favs" && S.shown.length > 24){
-    const top = names => S.shown.filter(c => names.includes(c.name));
+  if (!S.cat && !S.q && (S.list === "home" || S.list === "cinema")){
+    const top = names => names.map(n => S.shown.find(c => c.name === n)).filter(Boolean);
+    if (S.list === "home") add("Esportes em destaque", top(TOP_SPORTS), "sports", 0);
+    add("Filmes em destaque", top(TOP_MOVIES), "cinema", 0);
+    add("Séries em destaque", top(TOP_SERIES), "cinema", 0);
+    if (S.list === "home") add("TV ao vivo", S.shown.filter(c => c.id.endsWith(".br") && isTested(c)), "br", 0);
+    else {
+      const by = {}, used = [...TOP_MOVIES, ...TOP_SERIES];
+      for (const c of S.shown) for (const g of c.cats) (by[g] ||= []).push(c);
+      Object.keys(by).filter(g => g !== "undefined").sort((a, b) => by[b].length - by[a].length).slice(0, 12).forEach(g => add(catName(g), ["movies", "series"].includes(g) ? by[g].filter(c => !used.includes(c.name)) : by[g], g, by[g].length));
+    }
     const seen = S.recent.map(u => S.shown.find(c => c.url === u)).filter(Boolean);
-    if (seen.length) rows.push(shelf("Vistos por último", seen));
-    if (S.list === "cinema"){ add("Filmes para ver agora", top(TOP_MOVIES)); add("Séries para ver agora", top(TOP_SERIES)); }
-    else add("Destaques", S.list === "sports" ? top(TOP_SPORTS) : S.shown.filter(isTested).slice(0, SHELF));
-    const by = {}, used = S.list === "cinema" ? [...TOP_MOVIES, ...TOP_SERIES] : [];
-    for (const c of S.shown) for (const g of c.cats) (by[g] ||= []).push(c);
-    const skip = S.list === "sports" ? ["sports", "undefined"] : ["undefined"];
-    Object.keys(by).filter(g => !skip.includes(g)).sort((a, b) => by[b].length - by[a].length).slice(0, 12).forEach(g => add(catName(g), ["movies", "series"].includes(g) ? by[g].filter(c => !used.includes(c.name)) : by[g], g, by[g].length));
+    if (rows.length && seen.length) rows.unshift(shelf("Vistos por último", seen));
   }
   $("shelves").replaceChildren(...rows);
+  return rows.length > 0;
+}
+function setMode(m){
+  S.mode = m;
+  $("main").className = "wrap " + m + (S.list === "home" ? " home" : "");
+  showHero();
+}
+// sem canal no ar, o destaque ocupa o lugar da televisão
+function showHero(){
+  const on = S.mode === "shelf" && !S.cur;
+  $("hero").hidden = !on; $("player").hidden = on;
 }
 function shelf(title, items, cat, total = items.length){
   const head = el("div", {className: "sh-h"}, el("h2", {textContent: title}));
-  if (cat && total > 6) head.append(el("button", {type: "button", textContent: `Ver todos (${total})`, "aria-label": `Ver todos: ${title}`, onclick: () => { pickCat(cat); $("cats").scrollIntoView({block: "start"}); }}));
-  return el("section", {"aria-label": title}, head, el("ul", {className: "row"}, ...items.slice(0, SHELF).map(card)));
+  if (cat && !total) head.append(el("button", {type: "button", textContent: "Ver todos", "aria-label": `Ver todos: ${title}`, onclick: () => { if (cat === S.list) pickCat(title.startsWith("Séries") ? "series" : "movies"); else loadList(cat); scrollTo(0, 0); }}));
+  else if (cat && total > 6) head.append(el("button", {type: "button", textContent: `Ver todos (${total})`, "aria-label": `Ver todos: ${title}`, onclick: () => { pickCat(cat); scrollTo(0, 0); }}));
+  return el("section", {"aria-label": title}, head, el("ul", {className: "row"}, ...items.slice(0, SHELF).map(c => card(c, true))));
 }
 
 function drawMore(){
   const next = S.shown.slice(S.drawn, S.drawn + PAGE);
-  $("grid").append(...next.map(card));
+  $("grid").append(...next.map(c => card(c)));
   S.drawn += next.length;
   $("more").hidden = S.drawn >= S.shown.length;
 }
 
-function logo(c){
+const COLORS = ["#7A1F2B", "#1F3F7A", "#1C6B5A", "#5A2A7F", "#8A4B14", "#2B5F1F", "#0F5C78", "#7A2560"];
+function logo(c, poster){
   const box = el("span", {className: "ch-logo", "aria-hidden": "true"});
-  const initials = () => box.textContent = (c.name.match(/[\p{L}\p{N}]+/gu) || ["TV"]).slice(0, 2).map(w => w[0]).join("").toUpperCase();
+  let h = 0; for (const ch of c.name) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  box.style.setProperty("--c", COLORS[h % COLORS.length]);
+  const initials = () => box.textContent = poster ? c.name : (c.name.match(/[\p{L}\p{N}]+/gu) || ["TV"]).slice(0, 2).map(w => w[0]).join("").toUpperCase();
   if (c.logo) box.append(el("img", {alt: "", loading: "lazy", decoding: "async", referrerPolicy: "no-referrer", onerror: initials, src: c.logo})); else initials();
   return box;
 }
 function badges(c){
   const b = [];
-  if (c.quality) b.push(["", c.quality]);
   if (appOnly(c)) b.push(["warn", "Só em app", "O navegador não consegue abrir este endereço; funciona em apps como o VLC"]);
   else if (failed(c)) b.push(["warn", "Falhou há pouco"]);
   else if (c.down) b.push(["warn", "Fora do ar", "Não respondeu no último teste diário"]);
@@ -418,20 +436,30 @@ function badges(c){
   if (c.partial) b.push(["", "Não é 24h"]);
   return b.map(([k, t, title = ""]) => el("span", {className: "bdg " + k, textContent: t, title}));
 }
-function star(c){
-  const paint = b => { const on = isFav(c); b.setAttribute("aria-pressed", String(on)); b.textContent = on ? "★" : "☆"; };
-  const b = el("button", {className: "star", type: "button", "aria-label": "Favoritar " + c.name, onclick: () => {
+// linha de apoio do canal: categorias que dizem algo e a qualidade
+const kind = c => [...c.cats.filter(g => g !== "undefined").slice(0, 2).map(catName), c.quality].filter(Boolean).join(" · ") || "Canal de TV";
+const HEART = "M12 20.5C5 15.8 3 12.3 3 8.9A4.7 4.7 0 0 1 12 7a4.7 4.7 0 0 1 9 1.9c0 3.4-2 6.9-9 11.6z";
+function heart(){
+  const ns = "http://www.w3.org/2000/svg", v = document.createElementNS(ns, "svg"), d = document.createElementNS(ns, "path");
+  v.setAttribute("viewBox", "0 0 24 24"); v.setAttribute("aria-hidden", "true"); d.setAttribute("d", HEART); v.append(d);
+  return v;
+}
+function star(c, cls = "ico", label){
+  const paint = b => { const on = isFav(c); b.setAttribute("aria-pressed", String(on)); if (label) b.replaceChildren(heart(), on ? "Nos favoritos" : "Favoritar"); };
+  const b = el("button", {className: "star " + cls, type: "button", "aria-label": "Favoritar " + c.name, onclick: () => {
     S.favs = isFav(c) ? S.favs.filter(f => f.url !== c.url) : [...S.favs, c];
     store.set("favs", S.favs);
     if (S.list === "favs"){ S.channels = S.favs.slice(); if (S.cat && !S.channels.some(x => x.cats.includes(S.cat))) S.cat = ""; drawCats(); apply(); }
     document.querySelectorAll(".star").forEach(x => x.repaint());
   }});
+  if (!label) b.append(heart());
   b.repaint = () => paint(b); paint(b);
   return b;
 }
-function card(c){
+function card(c, poster = false){
   const open = el("button", {className: "ch-open", type: "button", onclick: () => play(c)},
-    logo(c), el("span", {className: "ch-num", textContent: S.nums.get(c.url) || ""}), el("span", {className: "ch-txt"}, el("b", {textContent: c.name}), el("span", {className: "bdgs"}, ...badges(c))));
+    el("span", {className: "ch-num", textContent: S.nums.get(c.url) || ""}), logo(c, poster),
+    el("span", {className: "ch-txt"}, el("b", {textContent: c.name}), el("small", {textContent: kind(c)})), el("span", {className: "bdgs"}, ...badges(c).slice(0, 2)));
   const li = el("li", {className: "ch"}, open, star(c));
   li.channel = c;
   li.classList.toggle("on", S.cur?.url === c.url);
@@ -456,24 +484,31 @@ function stop(){
 function close(){
   if (document.fullscreenElement) document.exitFullscreen();
   stop(); S.cur = null; markCurrent(); overlay(""); osd(false); idle();
-  document.title = "Canais de TV · Tabelando";
+  document.title = "Tabelando TV";
 }
-// painel do controle: canal no ar ou, com a TV desligada, a sugestão
+// barra embaixo da tela: canal no ar ou, com a TV desligada, a sugestão
 function info(c){
-  const n = c && S.nums.get(c.url);
-  $("p-num").textContent = n ? "Canal " + n : "";
-  $("p-name").textContent = c ? c.name : "";
-  $("p-meta").replaceChildren(...(c ? badges(c) : []));
+  $("p-name").textContent = c ? c.name : "Escolha um canal";
+  $("p-meta").replaceChildren(...(c ? [el("span", {textContent: kind(c)}), ...badges(c)] : []));
   $("p-star").replaceChildren(...(c ? [star(c)] : []));
   $("close").hidden = !S.cur;
   $("copy").disabled = !c;
   $("player").classList.toggle("on", !!S.cur);
+  $("live").hidden = true;
+  showHero();
 }
 function idle(){
   const recent = S.recent.map(u => S.shown.find(c => c.url === u)).find(Boolean);
   S.tip = recent || S.shown[0] || null;
+  if (S.mode === "shelf"){ // um destaque por dia
+    const picks = S.shown.filter(c => (S.list === "home" ? [TOP_SPORTS.slice(0, 9), TOP_MOVIES.slice(0, 3)] : [TOP_MOVIES, TOP_SERIES]).flat().includes(c.name));
+    S.tip = picks[Math.floor(Date.now() / 864e5) % picks.length] || S.tip;
+    $("hero-name").textContent = S.tip.name;
+    $("hero-kind").textContent = kind(S.tip) + " · Em destaque";
+    const f = star(S.tip, "btn", true); f.id = "hero-fav"; $("hero-fav").replaceWith(f);
+  }
   $("idle").hidden = false; $("power").hidden = !S.tip;
-  $("idle-name").textContent = S.tip ? S.tip.name : "Escolha um canal";
+  $("idle-logo").replaceChildren(...(S.tip ? [logo(S.tip)] : []));
   info(S.tip);
 }
 let osdTimer = 0;
@@ -487,7 +522,9 @@ function osd(show, name = "", num = "", ms = 0){
 function overlay(msg, kind = ""){
   $("ov").hidden = !msg; $("ov").className = "ov " + kind;
   $("ov-msg").textContent = msg || "";
+  $("ov-logo").replaceChildren(...(msg && S.cur ? [logo(S.cur)] : []));
   $("retry").hidden = kind !== "err";
+  $("player").classList.toggle("err", kind === "err"); // no celular, copiar o link só aparece quando o canal não abre
   const pid = kind === "err" && S.cur && plutoId(S.cur);
   $("pluto").hidden = !pid;
   if (pid) $("pluto").href = "https://pluto.tv/" + ((S.cur.id || "").endsWith(".br") ? "br/" : "") + "live-tv/" + pid;
@@ -502,10 +539,11 @@ async function play(c){
   osd(true, c.name, S.nums.get(c.url) || "");
   document.title = c.name + " · Tabelando";
   markCurrent();
-  if (!document.fullscreenElement) $("player").scrollIntoView({behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start"});
+  const box = $("player").getBoundingClientRect();
+  if (!document.fullscreenElement && (box.top < 0 || $("stage").getBoundingClientRect().bottom > innerHeight)) $("player").scrollIntoView({behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start"});
   if (appOnly(c)) return overlay("Este canal não abre no navegador. Copie o link e abra em um app como o VLC.", "err");
   if (plutoId(c) && !PLUTO_HERE && sources(c).every(plutoId)) return overlay("A Pluto TV só permite assistir a este canal no site dela.", "err");
-  overlay("Abrindo o canal…");
+  overlay("Sintonizando…");
 
   const alive = () => id === S.playId;
   const list = sources(c);
@@ -528,12 +566,13 @@ async function play(c){
     if (hls){ hls.destroy(); hls = null; }
     video.onerror = null; video.removeAttribute("src");
     if (++at >= list.length) return giveUp();
-    if (at) overlay("Tentando outro endereço do canal…");
+    if (at) overlay(`Testando fonte ${at + 1} de ${list.length}…`);
     open(list[at].url);
   };
   const armTimeout = () => { clearTimeout(timer); timer = setTimeout(() => { reason = "o servidor demorou demais para responder"; nextSource(); }, START_TIMEOUT); };
   video.onplaying = () => {
     clearTimeout(timer); overlay("");
+    $("live").hidden = Number.isFinite(video.duration);
     osd(true, c.name, S.nums.get(c.url) || "", 4000);
     if (S.recent[0] !== c.url) store.set("recent", S.recent = [c.url, ...S.recent.filter(u => u !== c.url)].slice(0, 12));
     if (S.fails[c.url]){ delete S.fails[c.url]; store.set("fails", S.fails); }
@@ -575,11 +614,10 @@ function step(d){
   play(S.shown[i < 0 ? 0 : (i + d + S.shown.length) % S.shown.length]);
 }
 async function copy(){
-  const b = $("copy");
   let ok = true;
   try { await navigator.clipboard.writeText(bestUrl(S.cur || S.tip)); } catch(e){ ok = false; }
   if (!ok){ prompt("Copie o link do canal:", bestUrl(S.cur || S.tip)); return; }
-  b.textContent = "Link copiado"; setTimeout(() => b.textContent = "Copiar link", 1800);
+  osd(true, "Link copiado", "", 1800);
 }
 
 // ---------- aba de importação ----------
@@ -655,7 +693,13 @@ $("next").onclick = () => step(1);
 $("retry").onclick = () => play(S.cur);
 $("copy").onclick = copy;
 $("close").onclick = close;
-$("power").onclick = () => play(S.tip);
+$("power").onclick = $("hero-play").onclick = () => play(S.tip);
+for (const [b, box] of [["find", "find-box"], ["gear", "settings"]]) $(b).onclick = () => {
+  const open = $(box).hidden;
+  $(box).hidden = !open; $(b).setAttribute("aria-expanded", String(open));
+  if (open && b === "find") $("q").focus();
+  if (!open && b === "find" && S.q){ S.q = $("q").value = ""; apply(); }
+};
 $("full").onclick = () => {
   if (document.fullscreenElement) document.exitFullscreen();
   else if ($("stage").requestFullscreen) $("stage").requestFullscreen().catch(() => {});
@@ -691,7 +735,7 @@ function moveFocus(key){
 }
 addEventListener("keydown", e => {
   if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest("input, select")) return;
-  if (/^\d$/.test(e.key)){
+  if (/^\d$/.test(e.key) && S.list !== "home"){
     typed = (typed + e.key).slice(-4);
     osd(true, "", typed); clearTimeout(typeTimer); typeTimer = setTimeout(tune, 1400);
   } else if (e.key === "PageUp" || e.key === "PageDown"){ if (!S.cur) return; step(e.key === "PageUp" ? 1 : -1); }
