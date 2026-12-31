@@ -48,6 +48,7 @@ const GENRES = {
 };
 // listas por tema: categoria nas listas e atalhos para onde o conteúdo passa oficialmente
 const THEMES = {
+  // filmes completos de filmes.json: domínio público ou licença livre
   home: {cats: ["sports", "movies", "series"], links: []},
   sports: {cats: ["sports"], links: [
     ["CazéTV", "grátis no YouTube", "https://www.youtube.com/@CazeTV"],
@@ -71,7 +72,7 @@ const START_TIMEOUT = 15000;
 const MAX_ALTS = 5;
 
 const COUNTRIES = "br pt ao mz cv ar uy py cl bo pe co ec ve mx us ca uk ie es fr it de at ch be nl lu dk se no fi is pl cz sk hu ro bg gr tr ua ru rs hr si ba al mk me ee lv lt by md ge am az il ps lb sy jo iq ir sa ae qa kw bh om ye eg ma dz tn ly za ng ke gh sn ci cm cd et tz ug rw in pk bd lk np af kz uz cn hk tw jp kr th vn my sg id ph kh mm mn au nz cu do pr jm ht cr pa gt hn sv ni".split(" ");
-const CATS = {football:"Futebol",fights:"Lutas",basket:"Basquete",motor:"Motor",racket:"Tênis e golfe",soap:"Novelas e doramas",horror:"Terror",crime:"Crime e suspense",scifi:"Ficção científica",western:"Faroeste",action:"Ação e aventura",romance:"Romance",animation:"Animação",auto:"Automóveis",business:"Negócios",classic:"Clássicos",comedy:"Comédia",cooking:"Culinária",culture:"Cultura",documentary:"Documentários",education:"Educação",entertainment:"Entretenimento",family:"Família",general:"Geral",interactive:"Interativo",kids:"Infantil",legislative:"Legislativo",lifestyle:"Estilo de vida",movies:"Filmes",music:"Música",news:"Notícias",outdoor:"Ar livre",public:"Público",relax:"Relax",religious:"Religiosos",science:"Ciência",series:"Séries",shop:"Compras",sports:"Esportes",travel:"Viagem",weather:"Tempo",undefined:"Outros"};
+const CATS = {adventure:"Aventura",drama:"Drama",fantasy:"Fantasia",short:"Curtas",silent:"Cinema mudo",thriller:"Suspense",football:"Futebol",fights:"Lutas",basket:"Basquete",motor:"Motor",racket:"Tênis e golfe",soap:"Novelas e doramas",horror:"Terror",crime:"Crime e suspense",scifi:"Ficção científica",western:"Faroeste",action:"Ação e aventura",romance:"Romance",animation:"Animação",auto:"Automóveis",business:"Negócios",classic:"Clássicos",comedy:"Comédia",cooking:"Culinária",culture:"Cultura",documentary:"Documentários",education:"Educação",entertainment:"Entretenimento",family:"Família",general:"Geral",interactive:"Interativo",kids:"Infantil",legislative:"Legislativo",lifestyle:"Estilo de vida",movies:"Filmes",music:"Música",news:"Notícias",outdoor:"Ar livre",public:"Público",relax:"Relax",religious:"Religiosos",science:"Ciência",series:"Séries",shop:"Compras",sports:"Esportes",travel:"Viagem",weather:"Tempo",undefined:"Outros"};
 
 // ---------- leitura da lista ----------
 export function parseM3U(text){
@@ -109,7 +110,7 @@ function toChannel({attrs, title, headers}, url){
   const name = title.replace(/\s*\[[^\]]*\]/g, "").replace(/\s*\(\d{3,4}[pi]\)/, "").trim() || attrs["tvg-id"] || "Canal sem nome";
   const cats = (attrs["group-title"] || "Undefined").split(";").map(s => s.trim().toLowerCase()).filter(Boolean);
   return {
-    url, name, quality, cats, headers, id: (attrs["tvg-id"] || "").split("@")[0],
+    url, name, title, quality, cats, headers, id: (attrs["tvg-id"] || "").split("@")[0],
     logo: /^https?:\/\//i.test(attrs["tvg-logo"] || "") ? attrs["tvg-logo"].replace(/^http:/i, "https:") : "",
     geo: tags.includes("geo-blocked"), partial: tags.includes("not 24/7"),
     insecure: /^http:/i.test(url)
@@ -171,7 +172,35 @@ const dbDo = async (mode, run) => {
   const t = (await db()).transaction("lists", mode), q = run(t.objectStore("lists"));
   return new Promise((ok, no) => { t.oncomplete = () => ok(q.result); t.onabort = t.onerror = () => no(t.error || q.error); });
 };
-const readMine = text => parseM3U(text).map(c => ({...c, mine: true, cats: [...new Set(c.cats.map(mineCat))]}));
+// Filme ou episódio avulso: arquivo de vídeo, caminho /movie/ ou /series/ dos painéis, ou "S01E02" no nome.
+// Tira do nome ano, idioma e qualidade, que viram campos.
+const FILE = /\.(mp4|m4v|webm|mov|mkv|avi|ogv|mpe?g|wmv|flv)(\?|$)/i;
+const EPISODE = /(?:^|[\s\-|._[(])(?:s|t|temporada\s*)(\d{1,2})\s*[-._:|]?\s*(?:e|ep|epis[oó]dio)\.?\s*(\d{1,4})\b|\b(\d{1,2})x(\d{2,3})\b|(?:^|\s)(?:ep|epis[oó]dio)\.?\s*(\d{1,4})\b/i;
+export function vodInfo({title, url}){
+  const path = url.replace(/^https?:\/\/[^/]+/i, ""), m = title.match(EPISODE);
+  const file = FILE.test(path) || /\/(movie|series)\//i.test(path);
+  if (!file && !m) return null;
+  const lang = /dublad|\bdub\b/i.test(title) ? "Dublado" : /legendad|\bleg\b|\[l\]/i.test(title) ? "Legendado" : "";
+  const quality = (title.match(/\b(4k|2160p|1080p|720p|480p)\b/i) || [])[1]?.toLowerCase().replace("4k", "4K") || "";
+  const year = +(title.match(/[([]((?:19|20)\d\d)[)\]]/) || title.match(/\s-\s((?:19|20)\d\d)\s*$/) || [])[1] || 0;
+  const clean = t => t.replace(/[([][^)\]]*[)\]]/g, " ").replace(/\s-\s(19|20)\d\d\s*$/, "").replace(/\b(dublad[oa]|legendad[oa]|2160p|1080p|720p|480p|4k|fhd|uhd|h\.?26[45])\b/gi, " ").replace(/\s+/g, " ").replace(/^[\s\-|:.]+|[\s\-|:.]+$/g, "");
+  if (!m) return {vod: "movie", name: clean(title) || title, year, lang, quality};
+  const show = clean(title.slice(0, m.index)) || "Série sem nome", ep = clean(title.slice(m.index + m[0].length));
+  const season = +(m[1] ?? m[3] ?? 1), number = +(m[2] ?? m[4] ?? m[5]);
+  return {vod: "ep", show, season, number, year, lang, quality, name: `${show} T${season} E${number}`, ep};
+}
+const readMine = text => parseM3U(text).map(c => ({...c, mine: true, cats: [...new Set(c.cats.map(mineCat))], ...vodInfo(c)}));
+// junta os episódios de cada série num cartaz só, com temporadas em ordem
+export function groupShows(list){
+  const by = new Map();
+  for (const c of list) if (c.vod === "ep"){
+    const k = norm(c.show) + "|" + c.lang;
+    if (!by.has(k)) by.set(k, {url: "serie:" + k, name: c.show, isShow: true, vod: "show", mine: true, cats: c.cats, logo: c.logo, year: c.year, lang: c.lang, quality: "", eps: []});
+    by.get(k).eps.push(c);
+  }
+  for (const s of by.values()) s.eps.sort((a, b) => a.season - b.season || a.number - b.number);
+  return [...by.values()];
+}
 M.ready = (async () => {
   try { M.lists = (await dbDo("readonly", s => s.getAll())).sort((a, b) => a.added - b.added).map(({text, ...l}) => ({...l, channels: readMine(text)})); } catch(e){}
 })();
@@ -215,7 +244,7 @@ const store = {
 };
 const S = {
   list: store.get("tab", "home"), channels: [], shown: [], drawn: 0, cat: "", q: "", hideBad: store.get("hideBad", true),
-  favs: store.get("favs", []), fails: store.get("fails", {}), cur: null, loadId: 0, playId: 0,
+  favs: store.get("favs", []), fails: store.get("fails", {}), cur: null, loadId: 0, playId: 0, kind: "live", show: null, queue: null, pos: store.get("pos", {}),
   recent: store.get("recent", []), nums: new Map(), tip: null
 };
 const $ = id => document.getElementById(id);
@@ -248,7 +277,7 @@ const listUrls = k => (k === "all" ? ["index.m3u"] : k === "por" ? ["languages/p
 function fillSelect(){
   const dn = new Intl.DisplayNames("pt-BR", {type: "region"});
   const opt = (v, t) => el("option", {value: v, textContent: t});
-  const main = el("optgroup", {label: "Listas"}, opt("home", "Início"), opt("sports", "Esportes"), opt("cinema", "Filmes e séries"), opt("mine", "Minhas listas"), opt("favs", "Meus favoritos"), opt("br", "Brasil"), opt("por", "Em português"), opt("all", "Todos os canais"));
+  const main = el("optgroup", {label: "Listas"}, opt("home", "Início"), opt("sports", "Esportes"), opt("films", "Filmes grátis"), opt("cinema", "Canais de filmes e séries"), opt("mine", "Minhas listas"), opt("favs", "Meus favoritos"), opt("br", "Brasil"), opt("por", "Em português"), opt("all", "Todos os canais"));
   const rest = COUNTRIES.filter(c => c !== "br").map(c => [c, dn.of(c === "uk" ? "GB" : c.toUpperCase())]).sort((a, b) => a[1].localeCompare(b[1], "pt-BR"));
   $("list").append(main, el("optgroup", {label: "Países"}, ...rest.map(([c, n]) => opt(c, n))));
   $("list").value = S.list;
@@ -276,7 +305,7 @@ async function fetchMain(k){
   if (!ok.length) throw got[0].reason;
   return {text: ok.map(o => o.text).join("\n"), stale: ok.some(o => o.stale)};
 }
-const QUICK = [["home", "Início"], ["br", "TV ao vivo"], ["sports", "Esportes"], ["cinema", "Filmes e séries"], ["mine", "Minhas listas"], ["favs", "Favoritos"]];
+const QUICK = [["home", "Início"], ["br", "TV ao vivo"], ["sports", "Esportes"], ["films", "Filmes grátis"], ["cinema", "Canais de filmes e séries"], ["mine", "Minhas listas"], ["favs", "Favoritos"]];
 function drawTheme(k){
   $("quick").replaceChildren(...QUICK.map(([v, t]) => el("button", {type: "button", textContent: t, "aria-pressed": String(v === k), onclick: () => { S.q = $("q").value = ""; loadList(v); }})), el("a", {href: "./", textContent: "Jogos"}));
   $("quick").querySelector("[aria-pressed=true]")?.scrollIntoView({block: "nearest", inline: "center"});
@@ -287,17 +316,52 @@ function drawTheme(k){
   $("links").replaceChildren(...links.map(([n, d, u]) => el("a", {href: u, target: "_blank", rel: "noopener"}, el("b", {textContent: n}), el("small", {textContent: d}))));
 }
 
+let FILMS = null;
+THEMES.films = {...THEMES.cinema, cats: []};
+async function loadFilms(){
+  if (FILMS) return;
+  const r = await fetch("filmes.json", {signal: AbortSignal.timeout(20000)});
+  if (!r.ok) throw new Error("HTTP " + r.status);
+  FILMS = (await r.json()).map(f => ({url: f.src[0], alts: f.src.slice(1).map(url => ({url})), tested: true, vod: "movie", free: true, id: "", name: f.name, orig: f.orig, year: f.year, mins: f.mins, lang: f.lang, quality: "", cats: f.cats, logo: f.poster || "", credit: f.credit, page: f.page, headers: false, insecure: false}));
+}
+
+// Minhas listas: canais, filmes e séries em separado
+const KINDS = [["live", "Canais"], ["movie", "Filmes"], ["show", "Séries"]];
+const ofKind = k => k === "live" ? S.all.filter(c => !c.vod) : k === "movie" ? S.all.filter(c => c.vod === "movie") : groupShows(S.all);
+function setKind(k = S.kind){
+  const n = Object.fromEntries(KINDS.map(([x]) => [x, ofKind(x)]));
+  if (!n[k].length) k = KINDS.map(x => x[0]).find(x => n[x].length) || "live";
+  S.kind = k; S.show = null; S.cat = ""; S.channels = n[k];
+  const used = KINDS.filter(([x]) => n[x].length);
+  $("kinds").replaceChildren(...(used.length > 1 ? used.map(([x, t]) => el("button", {type: "button", "aria-pressed": String(x === k), onclick: () => { setKind(x); ready(); }}, t, " ", el("span", {className: "n", textContent: n[x].length.toLocaleString("pt-BR")}))) : []));
+}
+// série aberta: os episódios ocupam a lista e as temporadas, os filtros
+function openShow(s){
+  S.show = s; S.q = $("q").value = "";
+  const last = s.eps.map(e => [S.pos[e.url]?.at || 0, e]).sort((a, b) => b[0] - a[0])[0];
+  S.cat = "t" + (last[0] ? last[1] : s.eps[0]).season;
+  S.channels = s.eps; ready(); scrollTo(0, 0);
+}
+function closeShow(){ S.show = null; setKind(); ready(); }
+const catsOf = c => S.show ? ["t" + c.season] : c.cats;
+
 async function loadList(k){
   const id = ++S.loadId;
   S.list = k; store.set("tab", k);
+  $("kinds").replaceChildren();
   drawTheme(k);
-  S.cat = ""; S.channels = [];
+  S.cat = ""; S.channels = []; S.show = null;
   $("cats").replaceChildren(); $("grid").replaceChildren(); $("shelves").replaceChildren(); $("more").hidden = true; $("count").textContent = "";
   if (k === "favs"){ S.channels = S.favs.slice(); return ready(); }
   status("Carregando canais…");
   await M.ready;
   if (id !== S.loadId) return;
-  if (k === "mine"){ drawImports(); S.channels = myChannels(); return ready(); }
+  if (k === "mine"){ drawImports(); S.all = myChannels(); setKind(); return ready(); }
+  if (k === "films"){
+    try { await loadFilms(); } catch(e){ if (id === S.loadId) status("Não deu para carregar os filmes. Confira a internet e tente de novo.", {label: "Tentar de novo", run: () => loadList(k)}); return; }
+    if (id !== S.loadId) return;
+    S.channels = FILMS.slice(); return ready();
+  }
   try {
     const country = COUNTRIES.includes(k);
     const quiet = u => fetchList(u).catch(() => ({text: ""}));
@@ -309,7 +373,7 @@ async function loadList(k){
     ]);
     if (id !== S.loadId) return;
     S.channels = parseM3U(text);
-    const cc = "." + k, mine = myChannels().filter(c => k === "all" || (THEMES[k] ? c.cats.some(g => THEMES[k].cats.includes(g)) : c.id.endsWith(cc) || k === "br" && /brasil|brazil/i.test(c.cats.join())));
+    const cc = "." + k, mine = myChannels().filter(c => !c.vod).filter(c => k === "all" || (THEMES[k] ? c.cats.some(g => THEMES[k].cats.includes(g)) : c.id.endsWith(cc) || k === "br" && /brasil|brazil/i.test(c.cats.join())));
     const spares = [...parseM3U(spare.text), ...mine];
     if (more.length){
       const lists = more.map(m => parseM3U(m.text)), extra = [...lists.flat(), ...(k === "sports" || k === "home" ? parseM3U(OWN_SPORTS) : [])];
@@ -340,42 +404,46 @@ function status(msg, action){
 
 function drawCats(){
   const n = {};
-  for (const c of S.channels) for (const g of c.cats) n[g] = (n[g] || 0) + 1;
-  const keys = Object.keys(n).sort((a, b) => (a === "undefined") - (b === "undefined") || n[b] - n[a]);
+  for (const c of S.channels) for (const g of catsOf(c)) n[g] = (n[g] || 0) + 1;
+  const keys = Object.keys(n).sort(S.show ? (a, b) => a.slice(1) - b.slice(1) : (a, b) => (a === "undefined") - (b === "undefined") || n[b] - n[a]);
   const chip = (k, label, count) => el("button", {className: "chip", type: "button", "aria-pressed": String(S.cat === k), "data-k": k, onclick: () => pickCat(k)}, label, el("span", {className: "n", textContent: count}));
-  $("cats").replaceChildren(...(keys.length ? [chip("", "Todas", S.channels.length), ...keys.map(k => chip(k, catName(k), n[k]))] : []));
+  const back = S.show ? [el("button", {className: "chip back", type: "button", textContent: "‹ Séries", onclick: closeShow})] : [chip("", "Todas", S.channels.length)];
+  $("cats").replaceChildren(...(keys.length ? [...back, ...keys.map(k => chip(k, S.show ? "Temporada " + k.slice(1) : catName(k), n[k]))] : []));
 }
 
 function pickCat(k){
   S.cat = k;
-  for (const b of $("cats").children) b.setAttribute("aria-pressed", String(b.dataset.k === k));
+  for (const b of $("cats").children) if (b.dataset.k !== undefined) b.setAttribute("aria-pressed", String(b.dataset.k === k));
   apply();
 }
 
+const NOUN = {live: ["canal", "canais"], movie: ["filme", "filmes"], show: ["série", "séries"], ep: ["episódio", "episódios"]};
 function apply(){
   const words = norm(S.q).split(/\s+/).filter(Boolean);
-  const match = S.channels.filter(c => (!S.cat || c.cats.includes(S.cat)) && (!words.length || words.every(w => norm(c.name).includes(w))));
-  S.shown = S.hideBad && S.list !== "favs" ? match.filter(c => !appOnly(c) && !failed(c) && !c.down) : match;
+  const match = S.channels.filter(c => (!S.cat || catsOf(c).includes(S.cat)) && (!words.length || words.every(w => norm(c.name + " " + (c.orig || c.ep || "")).includes(w))));
+  S.shown = S.hideBad && S.list !== "favs" ? match.filter(c => c.isShow ? c.eps.some(e => !appOnly(e)) : !appOnly(c) && !failed(c) && !c.down) : match;
   const hidden = match.length - S.shown.length;
   $("grid").replaceChildren(); S.drawn = 0;
-  $("count").textContent = `${S.shown.length} ${S.shown.length === 1 ? "canal" : "canais"}` + (hidden ? ` · ${hidden} ${hidden === 1 ? "oculto" : "ocultos"}` : "");
+  const [one, many] = NOUN[S.show ? "ep" : S.list === "mine" ? S.kind : S.list === "films" ? "movie" : "live"];
+  $("count").textContent = `${S.shown.length} ${S.shown.length === 1 ? one : many}` + (hidden ? ` · ${hidden} ${hidden === 1 ? "oculto" : "ocultos"}` : "");
   if (S.shown.length) status("");
   else if (S.list === "favs" && !S.favs.length) status("Nenhum favorito ainda. Toque no coração de um canal para guardá-lo aqui.");
   else if (S.list === "mine" && !S.channels.length) status("Nenhuma lista importada ainda.");
   else if (!S.channels.length) status("Esta lista não tem canais no momento. Escolha outra.");
-  else if (hidden) status("Os canais encontrados estão fora do ar ou não abrem no navegador.", {label: "Mostrar mesmo assim", run: () => $("hide").click()});
-  else status("Nenhum canal encontrado com esse filtro.");
-  setMode(drawShelves() ? "shelf" : "list");
-  $("all-h").textContent = S.list === "favs" ? "Meus favoritos" : S.list === "mine" && !S.q && !S.cat ? "Canais das minhas listas" : S.q ? "Resultado da busca" : S.cat ? catName(S.cat) : "Todos os canais";
-  if (S.mode === "list") drawMore(); else $("more").hidden = true;
+  else if (hidden) status("Os títulos encontrados estão fora do ar ou não abrem no navegador.", {label: "Mostrar mesmo assim", run: () => $("hide").click()});
+  else status("Nada encontrado com esse filtro.");
+  setMode(drawShelves() ? "shelf" : S.list === "films" || S.list === "mine" && S.kind !== "live" && !S.show ? "wall" : "list");
+  $("all-h").textContent = S.show ? S.show.name : S.list === "favs" ? "Meus favoritos" : S.list === "films" && !S.q && !S.cat ? "Todos os filmes" : S.list === "mine" && S.kind !== "live" && !S.q && !S.cat ? KINDS.find(k => k[0] === S.kind)[1] : S.list === "mine" && !S.q && !S.cat ? "Canais das minhas listas" : S.q ? "Resultado da busca" : S.cat ? catName(S.cat) : "Todos os canais";
+  if (S.mode !== "shelf") drawMore(); else $("more").hidden = true;
   if (!S.cur) idle();
 }
 
 // início e filmes abrem com destaque e cartazes; com busca ou categoria, viram lista
 function drawShelves(){
   const rows = [], add = (title, items, cat, total) => { if (items.length > 2) rows.push(shelf(title, items, cat, total)); };
-  if (!S.cat && !S.q && (S.list === "home" || S.list === "cinema")){
+  if (!S.cat && !S.q && (S.list === "home" || S.list === "cinema" || S.list === "films")){
     const top = names => names.map(n => S.shown.find(c => c.name === n)).filter(Boolean);
+    if (S.list === "films") add("Para começar", S.shown.slice(0, 10));
     if (S.list === "home") add("Esportes em destaque", top(TOP_SPORTS), "sports", 0);
     add("Filmes em destaque", top(TOP_MOVIES), "cinema", 0);
     add("Séries em destaque", top(TOP_SERIES), "cinema", 0);
@@ -385,21 +453,29 @@ function drawShelves(){
       for (const c of S.shown) for (const g of c.cats) (by[g] ||= []).push(c);
       Object.keys(by).filter(g => g !== "undefined").sort((a, b) => by[b].length - by[a].length).slice(0, 12).forEach(g => add(catName(g), ["movies", "series"].includes(g) ? by[g].filter(c => !used.includes(c.name)) : by[g], g, by[g].length));
     }
-    const seen = S.recent.map(u => S.shown.find(c => c.url === u)).filter(Boolean);
+    const half = Object.values(S.pos).filter(p => p.c && (S.list === "home" || S.list === "films" && p.c.free)).sort((a, b) => b.at - a.at).map(p => p.c);
+    if (rows.length && half.length) rows.unshift(shelf("Continuar assistindo", half));
+    const seen = S.list === "films" ? [] : S.recent.map(u => S.shown.find(c => c.url === u)).filter(Boolean);
     if (rows.length && seen.length) rows.unshift(shelf("Vistos por último", seen));
+  }
+  // em Minhas listas a fileira fica acima dos cartazes
+  if (S.list === "mine" && S.kind !== "live" && !S.show && !S.cat && !S.q){
+    const half = Object.values(S.pos).filter(p => p.c?.mine && (S.kind === "movie") === (p.c.vod === "movie")).sort((a, b) => b.at - a.at).map(p => p.c);
+    $("shelves").replaceChildren(...(half.length ? [shelf("Continuar assistindo", half)] : []));
+    return false;
   }
   $("shelves").replaceChildren(...rows);
   return rows.length > 0;
 }
 function setMode(m){
   S.mode = m;
-  $("main").className = "wrap " + m + (S.list === "home" ? " home" : "");
+  $("main").className = "wrap " + m + (S.list === "home" ? " home" : "") + (S.list === "mine" ? " mine" : "");
   showHero();
 }
 // sem canal no ar, o destaque ocupa o lugar da televisão
 function showHero(){
   const on = S.mode === "shelf" && !S.cur;
-  $("hero").hidden = !on; $("player").hidden = on;
+  $("hero").hidden = !on; $("player").hidden = on || S.mode === "wall" && !S.cur;
 }
 function shelf(title, items, cat, total = items.length){
   const head = el("div", {className: "sh-h"}, el("h2", {textContent: title}));
@@ -410,14 +486,14 @@ function shelf(title, items, cat, total = items.length){
 
 function drawMore(){
   const next = S.shown.slice(S.drawn, S.drawn + PAGE);
-  $("grid").append(...next.map(c => card(c)));
+  $("grid").append(...next.map(c => card(c, S.mode === "wall")));
   S.drawn += next.length;
   $("more").hidden = S.drawn >= S.shown.length;
 }
 
 const COLORS = ["#7A1F2B", "#1F3F7A", "#1C6B5A", "#5A2A7F", "#8A4B14", "#2B5F1F", "#0F5C78", "#7A2560"];
 function logo(c, poster){
-  const box = el("span", {className: "ch-logo", "aria-hidden": "true"});
+  const box = el("span", {className: "ch-logo" + (c.vod ? " cover" : ""), "aria-hidden": "true"});
   let h = 0; for (const ch of c.name) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
   box.style.setProperty("--c", COLORS[h % COLORS.length]);
   const initials = () => box.textContent = poster ? c.name : (c.name.match(/[\p{L}\p{N}]+/gu) || ["TV"]).slice(0, 2).map(w => w[0]).join("").toUpperCase();
@@ -425,6 +501,7 @@ function logo(c, poster){
   return box;
 }
 function badges(c){
+  if (c.isShow || c.free && !failed(c)) return [];
   const b = [];
   if (appOnly(c)) b.push(["warn", "Só em app", "O navegador não consegue abrir este endereço; funciona em apps como o VLC"]);
   else if (failed(c)) b.push(["warn", "Falhou há pouco"]);
@@ -437,7 +514,7 @@ function badges(c){
   return b.map(([k, t, title = ""]) => el("span", {className: "bdg " + k, textContent: t, title}));
 }
 // linha de apoio do canal: categorias que dizem algo e a qualidade
-const kind = c => [...c.cats.filter(g => g !== "undefined").slice(0, 2).map(catName), c.quality].filter(Boolean).join(" · ") || "Canal de TV";
+const kind = c => c.isShow ? [`${c.eps.length} ${c.eps.length === 1 ? "episódio" : "episódios"}`, c.lang].filter(Boolean).join(" · ") : c.vod ? [c.year, c.mins && c.mins + " min", c.lang, c.quality].filter(Boolean).join(" · ") || (c.vod === "ep" ? "Episódio" : "Filme") : [...c.cats.filter(g => g !== "undefined").slice(0, 2).map(catName), c.quality].filter(Boolean).join(" · ") || "Canal de TV";
 const HEART = "M12 20.5C5 15.8 3 12.3 3 8.9A4.7 4.7 0 0 1 12 7a4.7 4.7 0 0 1 9 1.9c0 3.4-2 6.9-9 11.6z";
 function heart(){
   const ns = "http://www.w3.org/2000/svg", v = document.createElementNS(ns, "svg"), d = document.createElementNS(ns, "path");
@@ -457,10 +534,12 @@ function star(c, cls = "ico", label){
   return b;
 }
 function card(c, poster = false){
-  const open = el("button", {className: "ch-open", type: "button", onclick: () => play(c)},
+  const open = el("button", {className: "ch-open", type: "button", onclick: () => c.isShow ? openShow(c) : play(c)},
     el("span", {className: "ch-num", textContent: S.nums.get(c.url) || ""}), logo(c, poster),
-    el("span", {className: "ch-txt"}, el("b", {textContent: c.name}), el("small", {textContent: kind(c)})), el("span", {className: "bdgs"}, ...badges(c).slice(0, 2)));
-  const li = el("li", {className: "ch"}, open, star(c));
+    el("span", {className: "ch-txt"}, el("b", {textContent: S.show && c.vod === "ep" ? `${c.number}. ${c.ep || "Episódio " + c.number}` : c.name}), el("small", {textContent: kind(c)})), el("span", {className: "bdgs"}, ...badges(c).slice(0, 2)));
+  const li = el("li", {className: "ch"}, open, ...(c.isShow ? [] : [star(c)]));
+  const p = S.pos[c.url];
+  if (p) open.querySelector(".ch-logo").append(el("i", {className: "seen", style: `width:${Math.max(4, Math.min(100, p.t / p.d * 100))}%`}));
   li.channel = c;
   li.classList.toggle("on", S.cur?.url === c.url);
   return li;
@@ -475,6 +554,7 @@ const loadHls = () => hlsReady ||= new Promise((ok, no) => {
 });
 
 function stop(){
+  savePos();
   S.playId++;
   clearTimeout(timer);
   if (hls){ hls.destroy(); hls = null; }
@@ -490,7 +570,9 @@ function close(){
 function info(c){
   $("p-name").textContent = c ? c.name : "Escolha um canal";
   $("p-meta").replaceChildren(...(c ? [el("span", {textContent: kind(c)}), ...badges(c)] : []));
-  $("p-star").replaceChildren(...(c ? [star(c)] : []));
+  $("p-star").replaceChildren(...(c && !c.isShow ? [star(c)] : []));
+  $("credit").hidden = !c?.free;
+  if (c?.free) $("credit").replaceChildren(c.credit + " · ", el("a", {href: c.page, target: "_blank", rel: "noopener", textContent: "Internet Archive"}));
   $("close").hidden = !S.cur;
   $("copy").disabled = !c;
   $("player").classList.toggle("on", !!S.cur);
@@ -500,8 +582,9 @@ function info(c){
 function idle(){
   const recent = S.recent.map(u => S.shown.find(c => c.url === u)).find(Boolean);
   S.tip = recent || S.shown[0] || null;
+  if (S.list === "mine" && S.kind === "show" && !S.show) S.tip = null;
   if (S.mode === "shelf"){ // um destaque por dia
-    const picks = S.shown.filter(c => (S.list === "home" ? [TOP_SPORTS.slice(0, 9), TOP_MOVIES.slice(0, 3)] : [TOP_MOVIES, TOP_SERIES]).flat().includes(c.name));
+    const picks = S.list === "films" ? S.shown.slice(0, 10) : S.shown.filter(c => (S.list === "home" ? [TOP_SPORTS.slice(0, 9), TOP_MOVIES.slice(0, 3)] : [TOP_MOVIES, TOP_SERIES]).flat().includes(c.name));
     S.tip = picks[Math.floor(Date.now() / 864e5) % picks.length] || S.tip;
     $("hero-name").textContent = S.tip.name;
     $("hero-kind").textContent = kind(S.tip) + " · Em destaque";
@@ -536,15 +619,17 @@ async function play(c){
   S.cur = c;
   $("idle").hidden = true;
   info(c);
-  osd(true, c.name, S.nums.get(c.url) || "");
+  osd(true, c.name, c.vod ? "" : S.nums.get(c.url) || "");
   document.title = c.name + " · Tabelando";
   markCurrent();
   const box = $("player").getBoundingClientRect();
   if (!document.fullscreenElement && (box.top < 0 || $("stage").getBoundingClientRect().bottom > innerHeight)) $("player").scrollIntoView({behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start"});
-  if (appOnly(c)) return overlay("Este canal não abre no navegador. Copie o link e abra em um app como o VLC.", "err");
+  if (appOnly(c)) return overlay((c.vod ? "Este vídeo" : "Este canal") + " não abre no navegador. Copie o link e abra em um app como o VLC.", "err");
   if (plutoId(c) && !PLUTO_HERE && sources(c).every(plutoId)) return overlay("A Pluto TV só permite assistir a este canal no site dela.", "err");
-  overlay("Sintonizando…");
+  overlay(c.vod ? "Carregando. Filmes longos podem levar até um minuto para começar." : "Sintonizando…");
 
+  if (c.vod === "ep") S.queue = S.show?.eps.some(e => e.url === c.url) ? S.show.eps : groupShows(myChannels()).find(s => s.eps.some(e => e.url === c.url))?.eps || null;
+  else S.queue = null;
   const alive = () => id === S.playId;
   const list = sources(c);
   let at = -1, reason = "";
@@ -557,7 +642,7 @@ async function play(c){
     const now = Date.now();
     S.fails = Object.fromEntries(Object.entries(S.fails).filter(([, t]) => now - t < FAIL_TTL));
     S.fails[c.url] = now; store.set("fails", S.fails);
-    overlay(plutoId(c) ? "A Pluto TV não liberou este canal aqui. Assista no site dela." : "O canal não abriu: " + (reason || "o navegador não conseguiu ler a transmissão") + "." + (c.geo ? " Ele é restrito a alguns países." : ""), "err");
+    overlay(plutoId(c) ? "A Pluto TV não liberou este canal aqui. Assista no site dela." : (c.vod ? "O vídeo" : "O canal") + " não abriu: " + (reason || "o navegador não conseguiu ler a transmissão") + "." + (c.geo ? " Ele é restrito a alguns países." : ""), "err");
   };
   // tenta o próximo endereço do canal; quando acabam, mostra o motivo
   const nextSource = () => {
@@ -569,12 +654,12 @@ async function play(c){
     if (at) overlay(`Testando fonte ${at + 1} de ${list.length}…`);
     open(list[at].url);
   };
-  const armTimeout = () => { clearTimeout(timer); timer = setTimeout(() => { reason = "o servidor demorou demais para responder"; nextSource(); }, START_TIMEOUT); };
+  const armTimeout = () => { clearTimeout(timer); timer = setTimeout(() => { reason = "o servidor demorou demais para responder"; nextSource(); }, c.vod ? 60000 : START_TIMEOUT); }; // filme grande demora mais para começar
   video.onplaying = () => {
     clearTimeout(timer); overlay("");
     $("live").hidden = Number.isFinite(video.duration);
-    osd(true, c.name, S.nums.get(c.url) || "", 4000);
-    if (S.recent[0] !== c.url) store.set("recent", S.recent = [c.url, ...S.recent.filter(u => u !== c.url)].slice(0, 12));
+    osd(true, c.name, c.vod ? "" : S.nums.get(c.url) || "", 4000);
+    if (!c.vod && S.recent[0] !== c.url) store.set("recent", S.recent = [c.url, ...S.recent.filter(u => u !== c.url)].slice(0, 12));
     if (S.fails[c.url]){ delete S.fails[c.url]; store.set("fails", S.fails); }
   };
   const native = url => { video.onerror = nextSource; video.src = url; armTimeout(); start(); };
@@ -582,7 +667,10 @@ async function play(c){
   async function open(url){
     armTimeout();
     if (plutoId({url})) return PLUTO_HERE ? native(url) : nextSource();
-    if (/\.(mp4|m4v|webm|mov)(\?|$)/i.test(url)) return native(url); // filme avulso, não é transmissão
+    if (FILE.test(url)){ // filme avulso, não é transmissão
+      if (/\.(mkv|avi|wmv|flv|mpe?g)(\?|$)/i.test(url)) reason = "o navegador não toca este tipo de arquivo. Copie o link e abra em um app como o VLC";
+      return native(url);
+    }
     const mine = at;
     let Hls = null;
     try { Hls = await loadHls(); } catch(e){}
@@ -609,7 +697,11 @@ async function play(c){
 }
 
 function step(d){
-  if (!S.shown.length) return;
+  if (S.queue && S.cur){
+    const e = S.queue[S.queue.findIndex(x => x.url === S.cur.url) + d];
+    return e && play(e);
+  }
+  if (!S.shown.length || S.shown[0].isShow) return;
   const i = S.shown.findIndex(c => c.url === (S.cur || S.tip)?.url);
   play(S.shown[i < 0 ? 0 : (i + d + S.shown.length) % S.shown.length]);
 }
@@ -620,13 +712,39 @@ async function copy(){
   osd(true, "Link copiado", "", 1800);
 }
 
+// ---------- continuar assistindo ----------
+let savedAt = 0;
+function savePos(){
+  const c = S.cur, d = video.duration, t = video.currentTime;
+  if (!c?.vod || !Number.isFinite(d) || d < 120 || t < 30) return;
+  if (t > d - Math.max(60, d * .04)) delete S.pos[c.url]; // chegou aos créditos
+  else {
+    S.pos[c.url] = {t, d, at: Date.now(), c};
+    const old = Object.entries(S.pos).sort((a, b) => b[1].at - a[1].at).slice(40);
+    for (const [u] of old) delete S.pos[u];
+  }
+  store.set("pos", S.pos);
+}
+video.addEventListener("loadedmetadata", () => {
+  const p = S.cur?.vod && S.pos[S.cur.url];
+  if (p && Number.isFinite(video.duration) && p.t < video.duration - 60) video.currentTime = p.t;
+});
+video.addEventListener("timeupdate", () => { if (Date.now() - savedAt > 5000 && !video.seeking){ savedAt = Date.now(); savePos(); } });
+video.addEventListener("pause", savePos);
+video.addEventListener("ended", () => {
+  if (!S.cur?.vod) return;
+  delete S.pos[S.cur.url]; store.set("pos", S.pos);
+  if (S.queue) step(1);
+});
+addEventListener("pagehide", savePos);
+
 // ---------- aba de importação ----------
 function say(msg, bad){ const m = $("imp-msg"); m.hidden = !msg; m.textContent = msg; m.className = bad ? "bad" : ""; }
 const nCh = n => `${n.toLocaleString("pt-BR")} ${n === 1 ? "canal" : "canais"}`;
 function drawImports(){
   $("imp-lists").replaceChildren(...M.lists.map(l => {
-    const out = l.channels.filter(appOnly).length, when = new Date(l.at).toLocaleString("pt-BR", {dateStyle: "short", timeStyle: "short"});
-    const li = el("li", {}, el("div", {}, el("b", {textContent: l.name}), el("small", {textContent: nCh(l.channels.length) + (out ? ` · ${out.toLocaleString("pt-BR")} só em app (link http ou protegido)` : "") + ` · atualizada em ${when}`})));
+    const out = l.channels.filter(appOnly).length, eps = l.channels.filter(c => c.vod === "ep").length, films = l.channels.filter(c => c.vod === "movie").length, when = new Date(l.at).toLocaleString("pt-BR", {dateStyle: "short", timeStyle: "short"});
+    const li = el("li", {}, el("div", {}, el("b", {textContent: l.name}), el("small", {textContent: [l.channels.length - eps - films && nCh(l.channels.length - eps - films), films && `${films.toLocaleString("pt-BR")} ${films === 1 ? "filme" : "filmes"}`, eps && `${eps.toLocaleString("pt-BR")} ${eps === 1 ? "episódio" : "episódios"}`].filter(Boolean).join(" · ") + (out ? ` · ${out.toLocaleString("pt-BR")} só em app (link http ou protegido)` : "") + ` · atualizada em ${when}`})));
     if (l.url) li.append(el("button", {className: "btn", type: "button", textContent: "Atualizar", "aria-label": "Atualizar " + l.name, onclick: () => importing(async () => summary(await saveList(l.name, l.url, await download(l.url)), l.name))}));
     li.append(el("button", {className: "btn", type: "button", textContent: "Remover", "aria-label": "Remover " + l.name, onclick: async () => {
       if (!confirm(`Remover a lista “${l.name}” deste aparelho?`)) return;
@@ -636,7 +754,7 @@ function drawImports(){
     return li;
   }));
 }
-const summary = (r, name) => `${name}: ${nCh(r.count)} ${r.updated ? "na versão atualizada" : r.count === 1 ? "importado" : "importados"}.` + (r.kept ? "" : " O navegador não deixou guardar a lista; ela some ao fechar a página.");
+const summary = (r, name) => `${name}: ${r.count.toLocaleString("pt-BR")} ${r.count === 1 ? "item" : "itens"} ${r.updated ? "na versão atualizada" : r.count === 1 ? "importado" : "importados"}.` + (r.kept ? "" : " O navegador não deixou guardar a lista; ela some ao fechar a página.");
 let busy = false;
 async function importing(run){
   if (busy) return;

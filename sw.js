@@ -5,7 +5,7 @@ self.addEventListener("activate", e => { e.waitUntil(caches.keys().then(ks => Pr
 self.addEventListener("fetch", e => {
   const u = new URL(e.request.url);
   if (e.request.method !== "GET" || u.origin !== location.origin || u.pathname.startsWith("/api/") || u.pathname.startsWith("/.netlify/")) return;
-  const fresh = u.pathname.endsWith("data.json") || u.pathname.endsWith("/") || u.pathname.endsWith("index.html") || /\/canais(\.html|\.js)?$/.test(u.pathname);
+  const fresh = u.pathname.endsWith("data.json") || u.pathname.endsWith("/") || u.pathname.endsWith("index.html") || /\/(canais(\.html|\.js)?|filmes\.json)$/.test(u.pathname);
   if (fresh){
     e.respondWith(fetch(e.request).then(r => { const c = r.clone(); caches.open(V).then(x => x.put(e.request, c)); return r; }).catch(() => caches.match(e.request, {ignoreSearch: true})));
   } else {
