@@ -121,9 +121,15 @@ def marca(d):
     imagem('banner', f'{d}/res/drawable-xhdpi/banner.png', '320x180')
     imagem('icone', f'{d}/res/drawable/ic_recommendation_80dp.png', '80x80')
     imagem('notificacao', f'{d}/res/drawable/notif_icon.png', '96x96')
-    m = f'{d}/assets/media'
-    for p in (f'{d}/res/drawable/applaunch_screen.png', f'{d}/res/drawable-xxxhdpi/applaunch_screen.png', f'{m}/applaunch_screen.png', f'{m}/splash.jpg'):
+    for p in (f'{d}/res/drawable/applaunch_screen.png', f'{d}/res/drawable-xxxhdpi/applaunch_screen.png'):
         imagem('abertura', p, '1920x1080')
+    midia(f'{d}/assets/media')
+
+
+def midia(m):
+    """Imagens da pasta media, iguais no Android e no Windows."""
+    for p in ('applaunch_screen.png', 'splash.jpg'):
+        imagem('abertura', f'{m}/{p}', '1920x1080')
     imagem('banner', f'{m}/banner.png', '320x180')
     imagem('logo', f'{m}/vendor_logo.png', '465x128')
     imagem('icone', f'{m}/vendor_icon.png', '128x128')

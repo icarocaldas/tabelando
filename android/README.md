@@ -23,6 +23,8 @@ A chave e a senha **não ficam no repositório**. Sem a mesma chave, uma versão
 
 `marca/` tem as imagens; `node android/marca/gera.cjs` gera de novo.
 
+A versão para Windows usa estas mesmas peças: veja `windows/README.md`.
+
 ## Licenças
 
 - Kodi: GPL-2.0-or-later. Código em https://github.com/xbmc/xbmc/tree/21.3-Omega. O binário só tem o nome do pacote trocado.
