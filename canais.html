@@ -125,10 +125,11 @@ input[type=search],select{width:100%;min-height:48px;border:1px solid var(--line
 .imp-form input[type=text]{min-height:46px;min-width:0;border:1px solid var(--line-2);border-radius:10px;background:var(--bg);padding:0 12px;font-size:16px}
 .imp-form input[type=file]:focus-visible+label{outline:3px solid var(--lime);outline-offset:2px}
 .imp-form label.btn{cursor:pointer;background:var(--panel-2)}
-#imp-found{max-height:340px;overflow:auto;border:1px solid var(--line-2);border-radius:12px;padding-inline:14px}
-#imp-found li:first-child{border-top:0}
+#import #imp-found{max-height:340px;overflow:auto;border:1px solid var(--line-2);border-radius:12px;padding:0 14px}
+#import #imp-found li:first-child{border-top:0}
 #imp-found .btn:disabled{opacity:.6}
 .paste{margin-top:12px}.paste summary{cursor:pointer;min-height:44px;display:flex;align-items:center;color:var(--muted)}
+.paste summary::before{content:"+";width:20px;font-size:20px;color:var(--lime)}.paste[open] summary::before{content:"–"}
 .paste form{display:grid;gap:8px;justify-items:start}.paste label{font-size:14px;color:var(--muted)}
 .paste input,.paste textarea{width:100%;min-height:46px;border:1px solid var(--line-2);border-radius:10px;background:var(--bg);color:inherit;padding:10px 12px;font-size:16px;font-family:inherit}
 #import #imp-msg{margin-top:12px;color:var(--ink)}
