@@ -354,7 +354,16 @@ const ordered = c => {
 };
 const bestUrl = c => ordered(c)[0].url;
 const sources = c => ordered(c).filter(s => !blocked(s));
-const appOnly = c => !sources(c).length;
+// Última tentativa para o que foi publicado pensando em apps: o mesmo endereço em https ou sem os cabeçalhos pedidos.
+// Endereço http só com número (IP) não tem versão https, então continua só em app.
+const HTTPS = location.protocol === "https:", BY_IP = /^http:\/\/(\d+(\.\d+){3}|\[)/i;
+const secure = u => HTTPS ? u.replace(/^http:\/\/([^/:?#]+)(?::(?:80|8080)(?=[/?#]|$))?/i, "https://$1") : u;
+const tries = c => {
+  const seen = new Set(sources(c).map(s => s.url));
+  return [...sources(c), ...ordered(c).filter(s => blocked(s) && !(HTTPS && BY_IP.test(s.url))).map(s => ({url: secure(s.url)})).filter(s => !seen.has(s.url) && seen.add(s.url))];
+};
+const appOnly = c => !tries(c).length;
+const maybe = c => !sources(c).length && !appOnly(c);
 const NATIVE = !!document.createElement("video").canPlayType("application/vnd.apple.mpegurl");
 const PLUTO_HERE = NATIVE && "WebKitPlaybackTargetAvailabilityEvent" in window;
 
@@ -592,8 +601,9 @@ function badges(c){
   const b = [];
   if (appOnly(c)) b.push(["warn", "Só em app", "O navegador não consegue abrir este endereço; funciona em apps como o VLC"]);
   else if (failed(c)) b.push(["warn", "Falhou há pouco"]);
+  else if (maybe(c)) b.push(["", "Talvez abra", "Este endereço foi feito para apps, mas pode abrir no navegador"]);
   else if (c.down) b.push(["warn", "Fora do ar", "Não respondeu no último teste diário"]);
-  else if (!PLUTO_HERE && sources(c).every(plutoId)) b.push(["", "Abre na Pluto TV"]);
+  else if (!PLUTO_HERE && tries(c).every(plutoId)) b.push(["", "Abre na Pluto TV"]);
   else if (isTested(c)) b.push(["ok", "Testado", "Respondeu no último teste"]);
   if (c.mine && S.list !== "mine") b.push(["", "Sua lista"]);
   if (c.geo) b.push(["", "Restrito por país"]);
@@ -711,14 +721,14 @@ async function play(c){
   markCurrent();
   const box = $("player").getBoundingClientRect();
   if (!document.fullscreenElement && (box.top < 0 || $("stage").getBoundingClientRect().bottom > innerHeight)) $("player").scrollIntoView({behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start"});
-  if (appOnly(c)) return overlay((c.vod ? "Este vídeo" : "Este canal") + " não abre no navegador. Copie o link e abra em um app como o VLC.", "err");
-  if (plutoId(c) && !PLUTO_HERE && sources(c).every(plutoId)) return overlay("A Pluto TV só permite assistir a este canal no site dela.", "err");
+  if (appOnly(c)) return overlay((c.vod ? "Este vídeo" : "Este canal") + " usa um endereço http, que o navegador bloqueia. Ele pode abrir no app Tabelando TV, ou copie o link e abra no VLC.", "err");
+  if (plutoId(c) && !PLUTO_HERE && tries(c).every(plutoId)) return overlay("A Pluto TV só permite assistir a este canal no site dela.", "err");
   overlay(c.vod ? "Carregando. Filmes longos podem levar até um minuto para começar." : "Sintonizando…");
 
   if (c.vod === "ep") S.queue = S.show?.eps.some(e => e.url === c.url) ? S.show.eps : groupShows(myChannels()).find(s => s.eps.some(e => e.url === c.url))?.eps || null;
   else S.queue = null;
   const alive = () => id === S.playId;
-  const list = sources(c);
+  const list = tries(c);
   let at = -1, reason = "";
   const start = () => video.play().catch(e => {
     // o navegador pode exigir um toque antes de tocar com som
@@ -729,7 +739,7 @@ async function play(c){
     const now = Date.now();
     S.fails = Object.fromEntries(Object.entries(S.fails).filter(([, t]) => now - t < FAIL_TTL));
     S.fails[c.url] = now; store.set("fails", S.fails);
-    overlay(plutoId(c) ? "A Pluto TV não liberou este canal aqui. Assista no site dela." : (c.vod ? "O vídeo" : "O canal") + " não abriu: " + (reason || "o navegador não conseguiu ler a transmissão") + "." + (c.geo ? " Ele é restrito a alguns países." : ""), "err");
+    overlay(plutoId(c) ? "A Pluto TV não liberou este canal aqui. Assista no site dela." : (c.vod ? "O vídeo" : "O canal") + " não abriu: " + (reason || "o navegador não conseguiu ler a transmissão") + "." + (c.geo ? " Ele é restrito a alguns países." : "") + (maybe(c) ? " Ele pode abrir no app Tabelando TV ou no VLC." : ""), "err");
   };
   // tenta o próximo endereço do canal; quando acabam, mostra o motivo
   const nextSource = () => {
@@ -763,7 +773,7 @@ async function play(c){
     try { Hls = await loadHls(); } catch(e){}
     if (!alive() || mine !== at) return;
     if (!Hls || !Hls.isSupported()) return NATIVE ? native(url) : nextSource();
-    const h = hls = new Hls({capLevelToPlayerSize: true, liveDurationInfinity: true});
+    const h = hls = new Hls({capLevelToPlayerSize: true, liveDurationInfinity: true, xhrSetup: (x, u) => { if (secure(u) !== u) x.open("GET", secure(u), true); }});
     let recovered = false, retried = false;
     h.on(Hls.Events.MANIFEST_PARSED, start);
     h.on(Hls.Events.ERROR, (_, d) => {
