@@ -125,14 +125,20 @@ input[type=search],select{width:100%;min-height:48px;border:1px solid var(--line
 .imp-form input[type=text]{min-height:46px;min-width:0;border:1px solid var(--line-2);border-radius:10px;background:var(--bg);padding:0 12px;font-size:16px}
 .imp-form input[type=file]:focus-visible+label{outline:3px solid var(--lime);outline-offset:2px}
 .imp-form label.btn{cursor:pointer;background:var(--panel-2)}
+#imp-found{max-height:340px;overflow:auto;border:1px solid var(--line-2);border-radius:12px;padding-inline:14px}
+#imp-found li:first-child{border-top:0}
+#imp-found .btn:disabled{opacity:.6}
+.paste{margin-top:12px}.paste summary{cursor:pointer;min-height:44px;display:flex;align-items:center;color:var(--muted)}
+.paste form{display:grid;gap:8px;justify-items:start}.paste label{font-size:14px;color:var(--muted)}
+.paste input,.paste textarea{width:100%;min-height:46px;border:1px solid var(--line-2);border-radius:10px;background:var(--bg);color:inherit;padding:10px 12px;font-size:16px;font-family:inherit}
 #import #imp-msg{margin-top:12px;color:var(--ink)}
 #import #imp-msg.bad{color:var(--gold)}
-#imp-lists{list-style:none;margin:14px 0 0;padding:0}
-#imp-lists:empty{display:none}
-#imp-lists li{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;border-top:1px solid var(--line);padding-block:12px}
-#imp-lists li div{flex:1 1 240px;min-width:0;display:flex;flex-direction:column}
-#imp-lists b{overflow-wrap:anywhere}
-#imp-lists small{color:var(--muted);font-size:13px}
+#imp-lists,#imp-found{list-style:none;margin:14px 0 0;padding:0}
+#imp-lists:empty,#imp-found:empty{display:none}
+#imp-lists li,#imp-found li{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;border-top:1px solid var(--line);padding-block:12px}
+#imp-lists li div,#imp-found li div{flex:1 1 240px;min-width:0;display:flex;flex-direction:column}
+#imp-lists b,#imp-found b{overflow-wrap:anywhere}
+#imp-lists small,#imp-found small{color:var(--muted);font-size:13px}
 
 .ch-logo.cover img,.row .ch-logo.cover img,.wall .grid .ch-logo.cover img{object-fit:cover;padding:0}
 .kinds{display:flex;gap:20px;margin-bottom:8px}.kinds:empty{display:none}
@@ -207,14 +213,22 @@ footer a{color:var(--lime)}
 </header>
 <main id="main" class="wrap list">
   <section id="import" aria-labelledby="imp-h" hidden>
-    <h2 id="imp-h">Importar lista M3U ou ZIP</h2>
-    <p>Cole o link ou escolha um arquivo. De um ZIP entram todas as listas M3U que estiverem dentro. Aqui ela é separada em canais, filmes e séries. Os canais entram também nas outras abas, conforme a categoria. As listas ficam guardadas só neste aparelho.</p>
+    <h2 id="imp-h">Importar listas</h2>
+    <p>Cole o link de uma lista, de um repositório do GitHub ou de uma página com listas, e escolha quais importar. Ou escolha um arquivo: de um ZIP entram todas as listas M3U que estiverem dentro. Aqui ela é separada em canais, filmes e séries. Os canais entram também nas outras abas, conforme a categoria. As listas ficam guardadas só neste aparelho.</p>
     <form id="imp-form" class="imp-form">
-      <label class="sr" for="imp-url">Link da lista M3U ou do ZIP</label><input id="imp-url" type="text" inputmode="url" placeholder="https://…/lista.m3u" autocomplete="off" spellcheck="false">
-      <button id="imp-add" class="btn main" type="submit">Importar link</button>
+      <label class="sr" for="imp-url">Link da lista, do repositório ou da página</label><input id="imp-url" type="text" inputmode="url" placeholder="Link da lista, do GitHub ou de uma página" autocomplete="off" spellcheck="false">
+      <button id="imp-add" class="btn main" type="submit">Buscar</button>
       <span><input id="imp-file" class="sr" type="file" multiple accept=".m3u,.m3u8,.txt,.zip,application/zip,application/x-zip-compressed,audio/x-mpegurl,application/vnd.apple.mpegurl,application/octet-stream,text/plain"><label class="btn" for="imp-file" style="width:100%">Escolher arquivo</label></span>
     </form>
+    <details class="paste"><summary>Colar o texto da lista</summary>
+      <form id="paste-form">
+        <label for="paste-name">Nome</label><input id="paste-name" type="text" autocomplete="off" maxlength="60" placeholder="Lista colada">
+        <label for="paste">Texto M3U</label><textarea id="paste" rows="5" spellcheck="false" placeholder="#EXTM3U"></textarea>
+        <button class="btn" type="submit">Importar texto</button>
+      </form>
+    </details>
     <p id="imp-msg" role="status" hidden></p>
+    <ul id="imp-found" aria-label="Listas encontradas"></ul>
     <ul id="imp-lists"></ul>
   </section>
   <section id="hero" aria-labelledby="hero-name" hidden>

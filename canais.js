@@ -276,6 +276,40 @@ async function download(url){
   if (buf.byteLength > MAX_FILE) throw new Error("O arquivo passa de 60 MB.");
   return readFile(buf);
 }
+// Procura listas M3U publicadas num repositório do GitHub ou à vista numa página.
+// Só olha links e texto visíveis: não abre players, scripts nem dados internos do site.
+const LIST_FILE = /\.m3u8?$/i, MAX_FOUND = 500;
+const fileName = u => { const f = new URL(u).pathname.split("/").pop(); try { return decodeURIComponent(f); } catch(e){ return f; } };
+const listName = u => fileName(u).replace(/\.(m3u8?|txt|php|zip)$/i, "") || new URL(u).hostname;
+function repoOf(u){
+  const url = new URL(u), m = /^(www\.)?github\.com$/.test(url.hostname) && url.pathname.match(/^\/([^/]+)\/([^/]+?)(?:\.git)?\/?(?:(?:tree|blob)\/([^/]+)(?:\/(.*?))?\/?)?$/);
+  return m && {repo: `${m[1]}/${m[2]}`, ref: m[3] || "HEAD", dir: m[4] ? m[4] + "/" : ""};
+}
+async function listsInRepo({repo, ref, dir}){
+  let r;
+  try { r = await fetch(`https://api.github.com/repos/${repo}/git/trees/${ref}?recursive=1`, {signal: AbortSignal.timeout(30000), referrerPolicy: "no-referrer"}); }
+  catch(e){ throw new Error("O GitHub não respondeu. Tente de novo."); }
+  if (r.status === 403 || r.status === 429) throw new Error("O GitHub limita as buscas por hora. Tente mais tarde ou cole o link direto da lista.");
+  if (!r.ok) throw new Error("Não encontrei este repositório no GitHub.");
+  const dirName = (() => { try { return decodeURIComponent(dir); } catch(e){ return dir; } })();
+  return ((await r.json()).tree || []).filter(f => f.type === "blob" && LIST_FILE.test(f.path) && f.path.startsWith(dirName))
+    .map(f => ({name: f.path.slice(dirName.length), url: `https://raw.githubusercontent.com/${repo}/${ref}/${f.path.split("/").map(encodeURIComponent).join("/")}`}));
+}
+export function listsInPage(html, base){
+  const doc = new DOMParser().parseFromString(html, "text/html"), found = new Map();
+  const add = (href, label = "") => {
+    try {
+      const u = rawUrl(new URL(href, base).href), url = new URL(u);
+      if (/^https?:$/.test(url.protocol) && LIST_FILE.test(url.pathname) && !found.has(u)) found.set(u, {name: label.trim().replace(/\s+/g, " ").slice(0, 80) || fileName(u), url: u});
+    } catch(e){}
+  };
+  for (const a of doc.querySelectorAll("a[href]")) add(a.getAttribute("href"), a.textContent);
+  for (const x of doc.querySelectorAll("script,style,template,noscript")) x.remove();
+  for (const m of (doc.body?.textContent || "").matchAll(/https?:\/\/[^\s"'<>()[\]`|]+?\.m3u8?(?![\w.])/gi)) add(m[0]);
+  return [...found.values()];
+}
+const isList = text => /^\s*#EXT(INF|-X-|M3U)/m.test(text);
+
 // guarda a lista; importar de novo o mesmo link ou arquivo atualiza a que já existe
 async function saveList(name, url, text){
   if (/^#EXT-X-/m.test(text)) throw new Error("Este link é de uma transmissão só, não de uma lista de canais.");
@@ -822,11 +856,32 @@ $("imp-form").onsubmit = async e => {
   if (!u) return say("Cole o link da lista primeiro.", true);
   if (!/^[a-z]+:\/\//i.test(u)) u = "https://" + u;
   try { u = rawUrl(u); if (!/^https?:/.test(u)) throw 0; } catch(err){ return say("Este link não é válido.", true); }
-  const url = new URL(u);
-  let file = url.pathname.split("/").pop();
-  try { file = decodeURIComponent(file); } catch(err){}
-  const name = file.replace(/\.(m3u8?|txt|php|zip)$/i, "") || url.hostname;
-  if (await importing(async () => summary(await saveList(name, u, await download(u)), name))) $("imp-url").value = "";
+  drawFound([]);
+  let done = false;
+  await importing(async () => {
+    const repo = repoOf(u), text = repo ? "" : await download(u);
+    if (isList(text)){ done = true; return summary(await saveList(listName(u), u, text), listName(u)); }
+    const found = repo ? await listsInRepo(repo) : listsInPage(text, u);
+    if (!found.length) throw new Error(repo ? "Não há listas M3U neste repositório." : "Não achei links de listas M3U nesta página. Se o site tiver um botão para baixar a lista, baixe e use “Escolher arquivo”.");
+    drawFound(found);
+    return found.length === 1 ? "Encontrei 1 lista." : `Encontrei ${found.length.toLocaleString("pt-BR")} listas` + (found.length > MAX_FOUND ? `; mostro as ${MAX_FOUND} primeiras.` : ". Escolha quais importar.");
+  });
+  if (done) $("imp-url").value = "";
+};
+function drawFound(found){
+  $("imp-found").replaceChildren(...found.slice(0, MAX_FOUND).map(f => {
+    const b = el("button", {className: "btn", type: "button", textContent: "Importar", "aria-label": "Importar " + f.name, onclick: async () => {
+      const name = listName(f.url);
+      if (await importing(async () => summary(await saveList(name, f.url, await download(f.url)), name))){ b.textContent = "Importada"; b.disabled = true; }
+    }});
+    return el("li", {}, el("div", {}, el("b", {textContent: f.name}), el("small", {textContent: new URL(f.url).hostname})), b);
+  }));
+}
+$("paste-form").onsubmit = async e => {
+  e.preventDefault();
+  const text = $("paste").value, name = $("paste-name").value.trim() || "Lista colada";
+  if (!text.trim()) return say("Cole o texto da lista primeiro.", true);
+  if (await importing(async () => summary(await saveList(name, "", text), name))){ $("paste").value = $("paste-name").value = ""; }
 };
 $("imp-file").onchange = async e => {
   const files = [...e.target.files]; e.target.value = "";
